@@ -8,6 +8,9 @@
 ![JavaScript](https://img.shields.io/badge/JavaScript-F7DF1E?style=for-the-badge&logo=javascript&logoColor=black)
 ![Google Sheets](https://img.shields.io/badge/Google%20Sheets-34A853?style=for-the-badge&logo=googlesheets&logoColor=white)
 
+### [🌸 Open the Live Demo](https://docs.google.com/spreadsheets/d/1cWQevzpAMjwAqMRn7fj5Zlo5yCtBlmMV__0nCGJQumE/edit?usp=sharing)
+<sub>A view-only copy with made-up courses that refreshes itself every day</sub>
+
 ![Weekly Summary](screenshots/weekly.jpg)
 
 </div>
@@ -81,6 +84,8 @@ A self-updating Google Sheet that reads the master timetable, builds a personal 
 2. Fill in the settings at the top: master sheet URL, tab name, courses and exam codes
 3. Run `refreshTimetable` once and allow access
 4. Reload the sheet and choose **🌸 Timetable → Set up automatic refresh**
+
+To try it without a real timetable, paste `demo/demo.gs` instead and run `setupDemo`. It builds a full term of made-up classes.
 
 </details>
 
