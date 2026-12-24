@@ -179,7 +179,8 @@ function doRefresh(ss) {
 
 // ====================== READ MASTER ======================
 function readMasterSessions(cfg, tz, issues) {
-  const masterSS = SpreadsheetApp.openByUrl(cfg.masterUrl);
+  // Leave MASTER_URL empty to read the timetable from a tab in this same spreadsheet
+  const masterSS = cfg.masterUrl ? SpreadsheetApp.openByUrl(cfg.masterUrl) : SpreadsheetApp.getActiveSpreadsheet();
   const master = masterSS.getSheetByName(cfg.masterTab);
   if (!master) {
     const names = masterSS.getSheets().map(s => '"' + s.getName() + '"').join(', ');
