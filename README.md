@@ -1,52 +1,93 @@
+<div align="center">
+
 # 🌸 Smart Timetable
 
-A Google Sheets + Apps Script tool that turns an institute's master timetable into a personal one. It picks your courses, decides which class to attend when two clash, and keeps every course above 80% attendance.
+**An automated timetable planner built in Google Sheets that decides which clashing classes to attend, so every course stays above 80% attendance.**
 
-## What it does
+![Google Apps Script](https://img.shields.io/badge/Google%20Apps%20Script-4285F4?style=for-the-badge&logo=google&logoColor=white)
+![JavaScript](https://img.shields.io/badge/JavaScript-F7DF1E?style=for-the-badge&logo=javascript&logoColor=black)
+![Google Sheets](https://img.shields.io/badge/Google%20Sheets-34A853?style=for-the-badge&logo=googlesheets&logoColor=white)
 
-- Pulls your classes, quizzes and exams from the master sheet automatically
-- When classes clash, plans the whole term at once so as few courses as possible go over the 20% skip budget
-- Skips a class automatically if a quiz or exam is in the same slot
-- Lets you mark what you actually attended, and adjusts the plan
-- Lets you add days off by typing just `14/12` or `4/2`
-- Refreshes itself every morning and evening
+![Weekly Summary](screenshots/weekly.jpg)
 
-## Tabs
+</div>
 
-| Tab | What it shows |
+---
+
+## 💡 The Problem
+
+An MBA student takes 8 courses from a master timetable shared by the whole batch. Classes clash, the schedule changes often, and dropping below **80% attendance** in any course has consequences. Working out by hand which class to attend in every clash, all term long, is slow and error prone.
+
+## ✅ The Solution
+
+A self-updating Google Sheet that reads the master timetable, builds a personal schedule, and **plans every clash across the whole term**, with a clear reason for each decision.
+
+---
+
+## ✨ Highlights
+
+| | |
 |---|---|
-| 📌 Today's Classes | Today's schedule and a quick budget status |
-| ✏️ Mark Attendance | Mark past classes as Attended or Skipped |
-| My Courses | Full term grid: dates × time slots |
-| ⚠️ Conflicts | Skip budgets, attendance % and every clash decision |
-| 📊 Weekly Summary | Classes per week, with charts |
-| Personal Days Off | Dates you will be away |
-| 🩺 Issues Log | Anything that needs fixing after a refresh |
+| 🧠 **Whole-term planning** | Decides all clashes together using bipartite matching, instead of greedy day-by-day choices |
+| 📏 **80% rule built in** | Each course gets a 20% skip budget, and the planner keeps as many courses within it as possible |
+| 📝 **Exams first** | Classes that clash with a quiz or exam are skipped automatically |
+| ✏️ **Learns from reality** | Mark what was actually attended and the plan recalculates |
+| 🔄 **Hands-free** | Refreshes every morning and evening, and when the sheet is opened |
+| 🛡️ **Safe by design** | A refresh that finds bad data stops before overwriting anything |
+| 📊 **Visual summary** | Weekly stacked chart with a trend line, plus a term split donut |
 
-## Setup
+---
+
+## 🧠 How the Planner Works
+
+1. **Lock in the fixed skips:** days off, attendance already marked, and classes clashing with exams.
+2. **Work out each course's need:** how many clashes it must attend to stay within its skip budget.
+3. **Match clashes to courses** with an augmenting-path algorithm, so every course gets the attendance it needs wherever that is possible.
+4. **Assign the rest** to the course with the fewest skips left.
+
+> Tested against brute force on **400 random timetables**: it never left more courses over budget than the best possible answer.
+
+---
+
+## 📸 Screenshots
+
+<table>
+<tr>
+<td width="50%"><b>📌 Today's Classes</b><br><img src="screenshots/Today.jpg"></td>
+<td width="50%"><b>✏️ Mark Attendance</b><br><img src="screenshots/attendance.jpg"></td>
+</tr>
+</table>
+
+**⚠️ Conflicts: skip budgets and every clash decision explained**
+![Conflicts](screenshots/conflicts.jpg)
+
+**🗓️ My Courses: the full term at a glance**
+![My Courses](screenshots/tt.jpg)
+
+<sub>Course names and rooms are blurred for privacy.</sub>
+
+---
+
+## 🛠️ Built With
+
+**Google Apps Script (JavaScript)** · Spreadsheet Service · Embedded Charts · Time and Edit Triggers · Lock and Properties Services
+
+<details>
+<summary><b>⚙️ Setup</b></summary>
+
+<br>
 
 1. In your Google Sheet, open **Extensions → Apps Script** and paste in `code.gs`
-2. Fill in the settings at the top: master sheet URL, tab name, your courses and exam codes
+2. Fill in the settings at the top: master sheet URL, tab name, courses and exam codes
 3. Run `refreshTimetable` once and allow access
 4. Reload the sheet and choose **🌸 Timetable → Set up automatic refresh**
 
-## Screenshots
+</details>
 
-### 📌 Today's Classes
-![Today's Classes](screenshots/Today.jpg)
+---
 
-### My Courses
-![My Courses](screenshots/tt.jpg)
+<div align="center">
 
-### ⚠️ Conflicts
-![Conflicts](screenshots/conflicts.jpg)
+Built by **Shobhit Arora** for a friend's MBA/PGP timetable
 
-### 📊 Weekly Summary
-![Weekly Summary](screenshots/weekly.jpg)
-
-### ✏️ Mark Attendance
-![Mark Attendance](screenshots/attendance.jpg)
-
-## Author
-
-Built by Shobhit Arora for a friend's MBA/PGP timetable.
+</div>
