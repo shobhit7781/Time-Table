@@ -2,22 +2,54 @@
 const MASTER_URL = 'PASTE_MASTER_SHEET_URL_HERE';
 const MASTER_TAB = 'PASTE_EXACT_TAB_NAME_HERE';
 
-const MY_COURSES = ['PASTE_YOUR_COURSES'];
+const MY_COURSES = ['COURSE1', 'COURSE2', 'COURSE3'];
 const SKIP_BUDGET_PCT = 0.20;
 
+// Quiz/exam codes exactly as in the master sheet. Add once published, e.g.
+//   'Q1-COURSE1': { course: 'COURSE1', type: 'quiz' },
+//   'ET-COURSE1': { course: 'COURSE1', type: 'exam' },
 const EXAM_COURSE_MAP = {
-  'Q1-COURSE': { course: 'COURSE', type: 'quiz' },
-  'Q2-COURSE': { course: 'COURSE', type: 'quiz' },
-  'ET-COURSE':  { course: 'COURSE',  type: 'exam' },
 };
+// ======================================================
 
-// Display columns for My Courses grid — -1 means lunch break
-const DISPLAY_SLOTS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
-// ========================================================
+// Daily line shown under the date on Today's Classes. Edit or add your own; one is picked per day.
+const DAILY_LINES = [
+  'Small steps every day add up to big things 🌷',
+  'You are doing better than you think ✨',
+  'One class at a time, one day at a time 🌸',
+  'Coffee first, then conquer the day ☕',
+  'Be proud of how far you have come 💫',
+  'Progress, not perfection 🌿',
+  'Today is a good day to have a good day 🌼',
+  'Your future self will thank you for today 💌',
+  'Breathe in, show up, shine ✨',
+  'Hard work looks good on you 💖',
+  'Stay curious, stay kind, stay you 🌙',
+  'Rest is part of the plan too 🛁',
+  'You have survived every hard day so far 🌻',
+  'Make today a little bit lovely 🎀',
+  'Done is better than perfect 📝',
+  'Believe in the version of you that is still growing 🌱',
+  'Good things take time, and so do degrees 🎓',
+  'A little progress each day is still progress 🐾',
+  'You are capable of amazing things 🌈',
+  'Romanticise the little wins today 🍓',
+  'Focus on what you can control 🕊️',
+  'Drink water, stay calm, keep going 💧',
+  'Your pace is the right pace 🐢',
+  'Learning is a gift you give yourself 🎁',
+  'Big dreams, small steps 🌟',
+  'Be gentle with yourself today 🧸',
+  'You bring something nobody else can 💐',
+  'Sunshine mindset, even on cloudy days ☀️',
+  'Show up for yourself today 💪',
+  'Almost there. Keep blooming 🌺'
+];
 
 const DATE_COL_INDEX = 0;
 const ROOM_COL_INDEX = 1;
 const SLOT_COL_INDEXES = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+const LUNCH_SLOT = 3;
 const SLOT_LABELS = [
   'S1  9:00-10:15am', 'S2  10:30-11:45am', 'S3  12:00-1:15pm',
   'Lunch/Break',
@@ -34,7 +66,8 @@ const SHEET_WEEKLY = '📊 Weekly Summary';
 const SHEET_DAYS_OFF = 'Personal Days Off';
 const SHEET_ISSUES = '🩺 Issues Log';
 
-const ATT_STATUS = { NOT_YET: 'Not yet', ATTENDED: 'Attended', SKIPPED: 'Skipped' };
+const ATT_STATUS = { ATTENDED: 'Attended', SKIPPED: 'Skipped' };
+const STALE_HOURS_ON_OPEN = 3;      // refresh on open if last refresh is older than this
 
 const FONT = 'Quicksand';
 const C = {
@@ -47,6 +80,7 @@ const C = {
   emptyBg: '#FFFFFF',
   safeBg: '#E2F4EA', safeText: '#3F7D5E',
   overBg: '#F8CBD6', overText: '#9C3F57',
+  warnBg: '#FBEFC9', warnText: '#7B5800',
   border: '#E6D3E3',
   totalBg: '#D9C3E0', totalText: '#5B3D6B',
   daysOffHeaderBg: '#F7E8C9', daysOffText: '#8A6A2E',
@@ -61,167 +95,315 @@ const TAB_COLORS = {
   daysOff: '#F4D58D', issues: '#C9C2DA', today: '#F2A9C4', attendance: '#B9D4E8'
 };
 
+// ====================== MENU & TRIGGERS ======================
+function onOpen() {
+  SpreadsheetApp.getUi().createMenu('🌸 Timetable')
+    .addItem('🔄 Refresh now', 'refreshTimetable')
+    .addSeparator()
+    .addItem('⏰ Set up automatic refresh', 'setupTriggers')
+    .addToUi();
+}
+
+// Refreshes daily at ~6am and ~6pm, and on open if data is older than STALE_HOURS_ON_OPEN.
+function setupTriggers() {
+  ScriptApp.getProjectTriggers().forEach(t => {
+    const f = t.getHandlerFunction();
+    if (f === 'refreshTimetable' || f === 'autoRefreshOnOpen') ScriptApp.deleteTrigger(t);
+  });
+  ScriptApp.newTrigger('refreshTimetable').timeBased().everyDays(1).atHour(6).create();
+  ScriptApp.newTrigger('refreshTimetable').timeBased().everyDays(1).atHour(18).create();
+  ScriptApp.newTrigger('autoRefreshOnOpen').forSpreadsheet(SpreadsheetApp.getActive()).onOpen().create();
+  try {
+    SpreadsheetApp.getUi().alert('Automatic refresh is set: every day around 6am and 6pm, and when you open the sheet if the data is more than ' + STALE_HOURS_ON_OPEN + ' hours old.');
+  } catch (e) { /* no UI when run from editor */ }
+}
+
+function autoRefreshOnOpen() {
+  const last = Number(PropertiesService.getDocumentProperties().getProperty('lastRefresh') || 0);
+  if (Date.now() - last < STALE_HOURS_ON_OPEN * 3600 * 1000) return;
+  SpreadsheetApp.getActive().toast('Updating your timetable...', '🌸 Timetable', 10);
+  refreshTimetable();
+}
+
+// ====================== MAIN ======================
 function refreshTimetable() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) {
+    addHistory('⚠️ Skipped', 'Another refresh was already running.');
+    return;
+  }
+  try { doRefresh(ss); } finally { lock.releaseLock(); }
+}
+
+function doRefresh(ss) {
+  const tz = Session.getScriptTimeZone();
   let issues = [];
 
   try {
-    const masterSS = SpreadsheetApp.openByUrl(MASTER_URL);
-    const master = masterSS.getSheetByName(MASTER_TAB);
-    if (!master) throw new Error(`Tab "${MASTER_TAB}" not found in the master spreadsheet.`);
-    const tz = Session.getScriptTimeZone();
-
-    const lastRow = master.getLastRow();
-    const startRow = findDataStartRow(master, lastRow);
-    if (startRow === -1) throw new Error('Could not find any date rows in column A.');
-
-    const fullData = master.getRange(startRow, 1, lastRow - startRow + 1, LAST_COL_TO_READ).getValues();
-    const normMap = {};
-    MY_COURSES.forEach(c => normMap[normalizeCourseCode(c)] = c);
-
-    let sessions = [];
-    fullData.forEach(row => {
-      const date = parseDateFromCell(row[DATE_COL_INDEX]);
-      if (!date) return;
-      const room = String(row[ROOM_COL_INDEX] || '').trim();
-      SLOT_COL_INDEXES.forEach((colIdx, slotIdx) => {
-        const parsed = parseCourseCell(row[colIdx]);
-        if (!parsed) return;
-        let course = parsed.course;
-        let sessionType = 'class';
-        let examCode = null;
-
-        if (MY_COURSES.indexOf(course) !== -1) {
-          sessionType = 'class';
-        } else if (EXAM_COURSE_MAP[course]) {
-          const info = EXAM_COURSE_MAP[course];
-          examCode = course;
-          course = info.course;
-          sessionType = info.type;
-        } else {
-          const normMatch = normMap[normalizeCourseCode(course)];
-          if (normMatch) {
-            issues.push({ type: 'INFO', detail: `Matched "${course}" to "${normMatch}" on ${formatDateKey(date, tz)} — spelling differed slightly.` });
-            course = normMatch;
-            sessionType = 'class';
-          } else { return; }
-        }
-
-        sessions.push({ date, slotIndex: slotIdx, slotLabel: SLOT_LABELS[slotIdx], course, sessionNum: parsed.sessionNum, room, skipped: false, type: sessionType, examCode });
-      });
-    });
-    sessions.sort((a, b) => a.date - b.date || a.slotIndex - b.slotIndex);
+    const cfg = { masterUrl: MASTER_URL, masterTab: MASTER_TAB, courses: MY_COURSES, skipPct: SKIP_BUDGET_PCT, exams: EXAM_COURSE_MAP };
+    const sessions = readMasterSessions(cfg, tz, issues);
 
     if (sessions.length === 0) {
-      issues.push({ type: 'ERROR', detail: 'No matching sessions found. Refresh ABORTED.' });
+      issues.push({ type: 'ERROR', detail: 'No matching sessions found. Refresh ABORTED, existing tabs left untouched. Check MASTER_URL, MASTER_TAB and MY_COURSES at the top of the script.' });
       logIssues(ss, issues); return;
     }
 
-    const overrideMap = readAttendanceOverrides(ss, tz);
+    PropertiesService.getDocumentProperties().setProperties({ termStart: sessions[0].dateKey, termEnd: sessions[sessions.length - 1].dateKey });
+    const overrideMap = readAttendanceOverrides(ss);
+    const daysOff = readDaysOff(ss, tz);
+    const todayKey = formatDateKey(new Date(), tz);
 
-    // Totals and skip budget — class sessions only, exams excluded
-    let totals = {}, skipBudget = {};
-    MY_COURSES.forEach(c => totals[c] = sessions.filter(s => s.course === c && s.type === 'class').length);
-    MY_COURSES.forEach(c => skipBudget[c] = Math.round(totals[c] * SKIP_BUDGET_PCT));
-    MY_COURSES.forEach(c => { if (totals[c] === 0) issues.push({ type: 'WARNING', detail: `No regular sessions found for "${c}".` }); });
-
-    const daysOffSheet = ss.getSheetByName(SHEET_DAYS_OFF);
-    let daysOff = new Set();
-    if (daysOffSheet && daysOffSheet.getLastRow() > 1) {
-      daysOffSheet.getRange(2, 1, daysOffSheet.getLastRow() - 1, 1).getValues()
-        .forEach(r => { if (r[0]) daysOff.add(formatDateKey(new Date(r[0]), tz)); });
-    }
-
-    // Groups for conflict detection — class sessions only
-    let groups = {};
-    sessions.filter(s => s.type === 'class').forEach(s => {
-      const key = formatDateKey(s.date, tz) + '|' + s.slotIndex;
-      (groups[key] = groups[key] || []).push(s);
-    });
-
-    let decisions = [];
-    const sortedDateKeys = [...new Set(sessions.map(s => formatDateKey(s.date, tz)))].sort();
-
-    sortedDateKeys.forEach(dateKey => {
-      const slotKeysToday = Object.keys(groups).filter(k => k.startsWith(dateKey + '|'))
-        .sort((a, b) => parseInt(a.split('|')[1]) - parseInt(b.split('|')[1]));
-
-      if (daysOff.has(dateKey)) {
-        let coursesToday = new Set();
-        slotKeysToday.forEach(k => groups[k].forEach(s => {
-          const ov = overrideMap[sessionKey(s, tz)];
-          s.skipped = (ov === ATT_STATUS.ATTENDED) ? false : true;
-          coursesToday.add(s.course);
-        }));
-        if (coursesToday.size) {
-          decisions.push({ date: dateKey, slot: 'Full day', courses: [...coursesToday].join(' / '), attend: '— (Day off)', skip: [...coursesToday].map(c => '🚫 ' + c).join(' + '), reason: 'Personal day off — all classes skipped.' });
-        }
-        return;
-      }
-
-      slotKeysToday.forEach(k => {
-        const group = groups[k];
-        const attendedOnes = group.filter(s => overrideMap[sessionKey(s, tz)] === ATT_STATUS.ATTENDED);
-        if (attendedOnes.length > 1) {
-          issues.push({ type: 'WARNING', detail: `You marked ${attendedOnes.map(s => s.course).join(' and ')} both as Attended on ${dateKey} (${group[0].slotLabel}) — impossible clash. Please double check.` });
-        }
-
-        let undecided = [];
-        group.forEach(s => {
-          const ov = overrideMap[sessionKey(s, tz)];
-          if (ov === ATT_STATUS.ATTENDED) { s.skipped = false; }
-          else if (ov === ATT_STATUS.SKIPPED) { s.skipped = true; }
-          else { undecided.push(s); }
-        });
-
-        if (group.length === 1) { if (undecided.length) undecided[0].skipped = false; return; }
-
-        if (attendedOnes.length >= 1) {
-          undecided.forEach(s => s.skipped = true);
-          decisions.push({ date: dateKey, slot: group[0].slotLabel, courses: group.map(s => `${s.course} (${s.room})`).join(' / '), attend: `✅ ${attendedOnes[0].course} (${attendedOnes[0].room})`, skip: group.filter(s => s.skipped).map(s => `🚫 ${s.course}`).join(' + '), reason: 'You manually marked your actual attendance for this clash.' });
-          return;
-        }
-
-        if (undecided.length === 0) {
-          decisions.push({ date: dateKey, slot: group[0].slotLabel, courses: group.map(s => `${s.course} (${s.room})`).join(' / '), attend: '— (none)', skip: group.map(s => `🚫 ${s.course}`).join(' + '), reason: 'You manually marked all as Skipped.' });
-          return;
-        }
-
-        if (undecided.length === 1) {
-          undecided[0].skipped = false;
-          decisions.push({ date: dateKey, slot: group[0].slotLabel, courses: group.map(s => `${s.course} (${s.room})`).join(' / '), attend: `✅ ${undecided[0].course} (${undecided[0].room})`, skip: group.filter(s => s.skipped).map(s => `🚫 ${s.course}`).join(' + '), reason: 'Only one option left after your manual entries.' });
-          return;
-        }
-
-        const remaining = undecided.map(s => ({ s, rem: skipBudget[s.course] - sessions.filter(x => x.course === s.course && x.type === 'class' && x.skipped).length }));
-        remaining.sort((a, b) => a.rem - b.rem);
-        const keep = remaining[0];
-        const drop = remaining.slice(1);
-        drop.forEach(d => d.s.skipped = true);
-        decisions.push({ date: dateKey, slot: group[0].slotLabel, courses: group.map(s => `${s.course} (${s.room})`).join(' / '), attend: `✅ ${keep.s.course} (${keep.s.room})`, skip: drop.map(d => `🚫 ${d.s.course}`).join(' + '), reason: `${keep.s.course} has the tightest skip budget (${keep.rem}). ` + drop.map(d => `${d.s.course} budget = ${skipBudget[d.s.course]}.`).join(' ') });
-      });
-    });
-
-    let skipsUsed = {};
-    MY_COURSES.forEach(c => skipsUsed[c] = sessions.filter(s => s.course === c && s.type === 'class' && s.skipped).length);
+    const plan = computePlan(sessions, cfg.courses, cfg.skipPct, overrideMap, daysOff, todayKey);
+    issues = issues.concat(plan.issues);
+    cfg.courses.forEach(c => { if (plan.totals[c] === 0) issues.push({ type: 'WARNING', detail: `No regular sessions found for "${c}". Check its spelling in MY_COURSES against the master sheet.` }); });
+    plan.alerts.forEach(a => issues.push({ type: 'WARNING', detail: a }));
 
     writeMyCoursesGrid(ss, sessions, tz);
-    writeTodayClasses(ss, sessions, tz);
-    writeAttendanceTab(ss, sessions, tz, overrideMap);
-    writeConflicts(ss, totals, skipBudget, skipsUsed, decisions, tz);
-    writeWeeklySummary(ss, sessions, totals, skipBudget, skipsUsed, tz);
+    writeAttendanceTab(ss, sessions, tz, overrideMap, todayKey);
+    writeConflicts(ss, cfg.courses, plan, tz);
+    writeWeeklySummary(ss, sessions, cfg.courses, plan, tz);
     styleDaysOffTab(ss);
+    writeTodayClasses(ss, sessions, tz, todayKey, plan);
 
-    issues.push({ type: 'OK', detail: `Refreshed successfully. ${sessions.filter(s=>s.type==='class').length} classes + ${sessions.filter(s=>s.type!=='class').length} exams/quizzes found.` });
+    PropertiesService.getDocumentProperties().setProperty('lastRefresh', String(Date.now()));
+    const nClass = sessions.filter(s => s.type === 'class').length;
+    issues.push({ type: 'OK', detail: `Refreshed successfully. ${nClass} classes + ${sessions.length - nClass} exams/quizzes found.` });
     logIssues(ss, issues);
 
   } catch (err) {
-    logIssues(ss, [{ type: 'ERROR', detail: 'Refresh failed: ' + err.message + '. Existing tabs were left untouched.' }]);
+    logIssues(ss, issues.concat([{ type: 'ERROR', detail: 'Refresh failed: ' + err.message + '. Existing tabs were left untouched.' }]));
     throw err;
   }
 }
 
-function normalizeCourseCode(s) { return String(s).trim().toUpperCase().replace(/\s+/g, ' '); }
+// ====================== READ MASTER ======================
+function readMasterSessions(cfg, tz, issues) {
+  const masterSS = SpreadsheetApp.openByUrl(cfg.masterUrl);
+  const master = masterSS.getSheetByName(cfg.masterTab);
+  if (!master) {
+    const names = masterSS.getSheets().map(s => '"' + s.getName() + '"').join(', ');
+    throw new Error(`Tab "${cfg.masterTab}" not found in the master spreadsheet. Tabs available: ${names}`);
+  }
+
+  const lastRow = master.getLastRow();
+  const startRow = findDataStartRow(master, lastRow);
+  if (startRow === -1) throw new Error('Could not find any date rows in column A of the master tab.');
+  const data = master.getRange(startRow, 1, lastRow - startRow + 1, LAST_COL_TO_READ).getValues();
+
+  const courseByNorm = {};
+  cfg.courses.forEach(c => courseByNorm[normalizeCourseCode(c)] = c);
+  const examByNorm = {};
+  Object.keys(cfg.exams).forEach(code => examByNorm[normalizeCourseCode(code)] = code);
+  const fuzzy = {};
+  const noteFuzzy = (raw, to) => { const k = raw + '→' + to; fuzzy[k] = fuzzy[k] || { raw, to, n: 0 }; fuzzy[k].n++; };
+  const findExam = text => cfg.exams[text] ? text : examByNorm[normalizeCourseCode(text)];
+
+  const sessions = [];
+  data.forEach(row => {
+    const date = parseDateFromCell(row[DATE_COL_INDEX]);
+    if (!date) return;
+    const dateKey = formatDateKey(date, tz);
+    const room = String(row[ROOM_COL_INDEX] || '').trim();
+
+    SLOT_COL_INDEXES.forEach((colIdx, slotIdx) => {
+      const text = String(row[colIdx] || '').trim();
+      if (!text) return;
+      const base = { date, dateKey, slotIndex: slotIdx, slotLabel: SLOT_LABELS[slotIdx], room, skipped: false, override: '' };
+
+      const m = text.match(/^(.+?)\s+(\d+)$/);
+      const examCode = findExam(text) || (m ? findExam(m[1].trim()) : null);
+      if (examCode) {
+        if (examCode !== text) noteFuzzy(text, examCode);
+        const info = cfg.exams[examCode];
+        sessions.push(Object.assign(base, { course: info.course, sessionNum: 0, type: info.type, examCode }));
+        return;
+      }
+      if (!m) return;
+      const raw = m[1].trim();
+      const course = cfg.courses.indexOf(raw) !== -1 ? raw : courseByNorm[normalizeCourseCode(raw)];
+      if (!course) return;
+      if (course !== raw) noteFuzzy(raw, course);
+      sessions.push(Object.assign(base, { course, sessionNum: parseInt(m[2], 10), type: 'class', examCode: null }));
+    });
+  });
+
+  Object.keys(fuzzy).forEach(k => {
+    const f = fuzzy[k];
+    issues.push({ type: 'INFO', detail: `Matched "${f.raw}" in the master sheet to "${f.to}" (${f.n} cells). Spelling differed slightly.` });
+  });
+
+  sessions.sort((a, b) => (a.dateKey < b.dateKey ? -1 : a.dateKey > b.dateKey ? 1 : 0) || a.slotIndex - b.slotIndex);
+  return sessions;
+}
+
+// ====================== PLANNING (pure logic, no Sheets calls) ======================
+// Whole-term planner:
+//  Phase 1: lock in skips that can't change (days off, manual marks, quiz/exam slots).
+//  Phase 2: decide every open clash at once. A matching step first guarantees each course
+//           attends enough clashes to stay within budget wherever that is possible; any
+//           clashes left over go to the course with the fewest skips left (ties: the
+//           smaller course, where each skip costs more attendance %).
+function attKey(s) { return s.course + '|' + s.sessionNum; }
+
+function computePlan(sessions, courses, skipPct, overrideMap, daysOff, todayKey) {
+  const issues = [];
+  const classes = sessions.filter(s => s.type === 'class');
+  const totals = {}, budget = {}, used = {};
+  courses.forEach(c => { totals[c] = 0; used[c] = 0; });
+  classes.forEach(s => { if (totals[s.course] !== undefined) totals[s.course]++; });
+  courses.forEach(c => budget[c] = Math.floor(totals[c] * skipPct));
+  classes.forEach(s => { s.override = overrideMap[attKey(s)] || ''; s.skipped = false; });
+
+  const slots = {};
+  sessions.forEach(s => {
+    const k = s.dateKey + '|' + s.slotIndex;
+    if (!slots[k]) slots[k] = { dateKey: s.dateKey, slotLabel: s.slotLabel, slotIndex: s.slotIndex, classes: [], exams: [] };
+    (s.type === 'class' ? slots[k].classes : slots[k].exams).push(s);
+  });
+  const keys = Object.keys(slots).sort((a, b) => {
+    const [da, sa] = a.split('|'), [db, sb] = b.split('|');
+    return da < db ? -1 : da > db ? 1 : Number(sa) - Number(sb);
+  });
+
+  const decisions = [], dayOffDecision = {}, open = [];
+  const setSkip = (s, val) => { s.skipped = val; if (val && used[s.course] !== undefined) used[s.course]++; };
+  const lbl = s => `${s.course} (${s.room})`;
+  const skipList = g => g.classes.filter(s => s.skipped).map(s => '🚫 ' + s.course).join(' + ') || '-';
+
+  // ---------- Phase 1 ----------
+  keys.forEach(k => {
+    const g = slots[k];
+    if (!g.classes.length) return;
+
+    if (daysOff.has(g.dateKey)) {
+      g.classes.forEach(s => setSkip(s, s.override !== ATT_STATUS.ATTENDED));
+      let d = dayOffDecision[g.dateKey];
+      if (!d) {
+        d = dayOffDecision[g.dateKey] = { date: g.dateKey, slot: 'Full day', set: new Set(), attend: '(Day off)', reason: 'Personal day off, all classes skipped.' };
+        decisions.push(d);
+      }
+      g.classes.forEach(s => d.set.add(s.course));
+      return;
+    }
+
+    if (g.exams.length) {
+      const ex = g.exams.map(e => `${e.type === 'exam' ? '📋' : '📝'} ${e.examCode}`).join(' + ');
+      g.classes.forEach(s => {
+        if (s.override === ATT_STATUS.ATTENDED) {
+          setSkip(s, false);
+          issues.push({ type: 'WARNING', detail: `${s.course} #${s.sessionNum} on ${g.dateKey} is marked Attended, but ${ex} (compulsory) is in the same slot. Please double check.` });
+        } else setSkip(s, true);
+      });
+      decisions.push({ date: g.dateKey, slot: g.slotLabel, courses: g.exams.map(e => e.examCode).concat(g.classes.map(lbl)).join(' / '), attend: `${ex} (compulsory)`, skip: skipList(g), reason: 'A compulsory quiz/exam is in this slot, so the class is skipped.' });
+      return;
+    }
+
+    const attended = g.classes.filter(s => s.override === ATT_STATUS.ATTENDED);
+    const undecided = g.classes.filter(s => !s.override);
+    g.classes.forEach(s => { if (s.override) setSkip(s, s.override === ATT_STATUS.SKIPPED); });
+
+    if (g.classes.length === 1) { if (undecided.length) setSkip(undecided[0], false); return; }
+
+    const base = { date: g.dateKey, slot: g.slotLabel, courses: g.classes.map(lbl).join(' / ') };
+    if (attended.length > 1) {
+      issues.push({ type: 'WARNING', detail: `You marked ${attended.map(s => s.course).join(' and ')} both as Attended on ${g.dateKey} (${g.slotLabel}), which is an impossible clash. Please double check.` });
+    }
+    if (attended.length) {
+      undecided.forEach(s => setSkip(s, true));
+      decisions.push(Object.assign(base, { attend: `✅ ${lbl(attended[0])}`, skip: skipList(g), reason: 'You manually marked your actual attendance for this clash.' }));
+      return;
+    }
+    if (!undecided.length) {
+      decisions.push(Object.assign(base, { attend: '(none)', skip: skipList(g), reason: 'You manually marked all as Skipped.' }));
+      return;
+    }
+    if (undecided.length === 1) {
+      setSkip(undecided[0], false);
+      decisions.push(Object.assign(base, { attend: `✅ ${lbl(undecided[0])}`, skip: skipList(g), reason: 'Only one option left after your manual entries.' }));
+      return;
+    }
+    const d = Object.assign(base, { attend: '', skip: '', reason: '' });
+    decisions.push(d);
+    open.push({ g, U: undecided, d, keep: null });
+  });
+
+  const fixedUsed = Object.assign({}, used);
+
+  // ---------- Phase 2 ----------
+  const nClash = {}, need = {}, load = {};
+  open.forEach(o => o.U.forEach(s => { nClash[s.course] = (nClash[s.course] || 0) + 1; }));
+  Object.keys(nClash).forEach(c => {
+    const cap = (budget[c] !== undefined ? budget[c] : 0) - (fixedUsed[c] || 0);
+    need[c] = Math.min(nClash[c], Math.max(0, nClash[c] - cap)); // clashes this course must attend
+    load[c] = [];
+  });
+
+  // Matching (augmenting paths): give each course the attends it needs, if at all possible
+  function augment(i, visited) {
+    for (const s of open[i].U) {
+      const c = s.course;
+      if (visited.has(c) || !need[c]) continue;
+      visited.add(c);
+      if (load[c].length < need[c]) { load[c].push(i); open[i].keep = s; return true; }
+      for (let j = 0; j < load[c].length; j++) {
+        if (augment(load[c][j], visited)) { load[c][j] = i; open[i].keep = s; return true; }
+      }
+    }
+    return false;
+  }
+  open.forEach((o, i) => augment(i, new Set()));
+
+  // Leftover clashes: attend the course with the fewest skips left (projected over the whole term)
+  const proj = {};
+  Object.keys(nClash).forEach(c => proj[c] = (fixedUsed[c] || 0) + nClash[c] - load[c].length);
+  open.forEach(o => {
+    if (o.keep) return;
+    const left = s => (budget[s.course] !== undefined ? budget[s.course] : 0) - proj[s.course];
+    const best = o.U.slice().sort((a, b) => left(a) - left(b) || (totals[a.course] || 0) - (totals[b.course] || 0))[0];
+    o.keep = best;
+    proj[best.course]--;
+  });
+
+  open.forEach(o => o.U.forEach(s => setSkip(s, s !== o.keep)));
+
+  // Explanations use the final numbers
+  const tally = c => `${used[c]}/${budget[c]} skips`;
+  open.forEach(o => {
+    const others = o.U.filter(s => s !== o.keep);
+    o.d.attend = `✅ ${lbl(o.keep)}`;
+    o.d.skip = skipList(o.g);
+    o.d.reason = `Best plan for the whole term: ${o.keep.course} ends at ${tally(o.keep.course)}, ` +
+      others.map(s => `${s.course} ends at ${tally(s.course)}`).join(', ') + '.';
+  });
+  decisions.forEach(d => {
+    if (d.set) { const list = [...d.set]; d.courses = list.join(' / '); d.skip = list.map(c => '🚫 ' + c).join(' + '); delete d.set; }
+  });
+
+  // ---------- Stats + alerts ----------
+  const stats = {}, alerts = [];
+  let unmarkedTotal = 0;
+  const minPct = Math.round((1 - skipPct) * 100);
+  courses.forEach(c => {
+    const held = classes.filter(s => s.course === c && s.dateKey <= todayKey);
+    const unmarked = held.filter(s => !s.override && s.dateKey < todayKey).length;
+    unmarkedTotal += unmarked;
+    stats[c] = { held: held.length, attended: held.filter(s => !s.skipped).length, unmarked };
+    const left = budget[c] - used[c];
+    if (left < 0) {
+      const why = fixedUsed[c] > budget[c] ? 'Your days off / marked skips alone already use more than the budget.'
+        : 'This timetable has more clashes than the budget can absorb, so it cannot be avoided.';
+      alerts.push(`${c} is over its skip budget (${used[c]} skips, budget ${budget[c]}), so attendance drops below ${minPct}%. ${why}`);
+    } else if (left === 0 && budget[c] > 0 && classes.some(s => s.course === c && s.dateKey > todayKey)) {
+      alerts.push(`${c} has no skips left. Attend every remaining ${c} class.`);
+    }
+  });
+
+  return { totals, budget, used, decisions, stats, alerts, unmarkedTotal, issues };
+}
+
+// ====================== HELPERS ======================
+function normalizeCourseCode(s) { return String(s).trim().toUpperCase().replace(/[-_]+/g, ' ').replace(/\s+/g, ' '); }
 
 function findDataStartRow(sheet, lastRow) {
   const colA = sheet.getRange(1, 1, lastRow, 1).getValues();
@@ -240,412 +422,537 @@ function parseDateFromCell(cell) {
   return null;
 }
 
-function parseCourseCell(cellValue) {
-  const text = String(cellValue || '').trim();
-  if (!text) return null;
-  const m = text.match(/^(.+?)\s+(\d+)$/);
-  if (m) return { course: m[1].trim(), sessionNum: parseInt(m[2], 10) };
-  // No number — treat the whole cell as the course code (for exams/quizzes like Q1-ADMA, ET-TSB)
-  if (EXAM_COURSE_MAP[text]) return { course: text, sessionNum: 0 };
-  return null;
+// Wipes a tab completely: values, formats, dropdowns, merges, hidden rows/columns, freezes, row heights.
+function resetSheet(sheet) {
+  const r = sheet.getMaxRows(), c = sheet.getMaxColumns();
+  const all = sheet.getRange(1, 1, r, c);
+  sheet.setFrozenRows(0); sheet.setFrozenColumns(0);
+  sheet.getCharts().forEach(ch => sheet.removeChart(ch));
+  all.breakApart();
+  all.clearDataValidations();
+  sheet.clear();
+  sheet.clearConditionalFormatRules();
+  sheet.showColumns(1, c);
+  sheet.showRows(1, r);
+  sheet.setRowHeights(1, r, 21);
+  sheet.setHiddenGridlines(true);
 }
 
 function formatDateKey(date, tz) { return Utilities.formatDate(date, tz, 'yyyy-MM-dd'); }
-function formatDateDisplay(dateKey, tz) { return Utilities.formatDate(new Date(dateKey), tz, 'EEE, MMMM d, yyyy'); }
-function sessionKey(s, tz) { return formatDateKey(s.date, tz) + '|' + s.slotIndex + '|' + s.course + '|' + s.sessionNum; }
+function keyToDate(dateKey) { const p = dateKey.split('-').map(Number); return new Date(p[0], p[1] - 1, p[2]); }
+function formatDateDisplay(dateKey, tz) { return Utilities.formatDate(keyToDate(dateKey), tz, 'EEE, d MMM yyyy'); }
+function pct(a, b) { return b ? Math.round((a / b) * 100) + '%' : '-'; }
+
+// Personal Days Off: column A is plain text so typing is never misread as US MM/DD.
+// Accepts 14/12, 4/2, 4-2, 04.02, 4/2/27, 4/2/2027 (always DAY first). No year = the year inside the current term.
+function readDaysOff(ss, tz) {
+  let sheet = ss.getSheetByName(SHEET_DAYS_OFF);
+  if (!sheet) {
+    sheet = ss.insertSheet(SHEET_DAYS_OFF);
+    sheet.getRange(1, 1, 1, 2).setValues([['Date (DD/MM)', 'Day']]);
+  }
+  sheet.getRange(2, 1, sheet.getMaxRows() - 1, 1).setNumberFormat('@');
+  const set = new Set();
+  const last = sheet.getLastRow();
+  for (let row = 2; row <= last; row++) {
+    const d = normalizeDayOffCell(sheet, row, tz);
+    if (d) set.add(formatDateKey(d, tz));
+  }
+  return set;
+}
+
+// Reads one cell, rewrites it as DD/MM/YYYY text, puts the weekday in column B. Returns the Date or null.
+function normalizeDayOffCell(sheet, row, tz) {
+  const cell = sheet.getRange(row, 1), info = sheet.getRange(row, 2);
+  const v = cell.getValue();
+  if (v === '' || v === null) { info.setValue(''); return null; }
+  const d = parseDayOff(v, tz);
+  if (!d) {
+    info.setValue('⚠️ Type it like 14/12 or 4/2').setFontColor(C.overText).setFontStyle('normal');
+    return null;
+  }
+  const text = Utilities.formatDate(d, tz, 'dd/MM/yyyy');
+  if (String(v) !== text) cell.setNumberFormat('@').setValue(text);
+  info.setValue(Utilities.formatDate(d, tz, 'EEE, d MMM yyyy')).setFontColor(C.legendText).setFontStyle('italic');
+  return d;
+}
+
+function parseDayOff(v, tz) {
+  if (v instanceof Date) return new Date(v.getFullYear(), v.getMonth(), v.getDate()); // older entries
+  const m = String(v).trim().match(/^(\d{1,2})\s*[\/\-. ]\s*(\d{1,2})(?:\s*[\/\-. ]\s*(\d{2}|\d{4}))?$/);
+  if (!m) return null;
+  const day = Number(m[1]), mon = Number(m[2]);
+  let year = m[3] ? Number(m[3]) : null;
+  if (year !== null && year < 100) year += 2000;
+  if (mon < 1 || mon > 12 || day < 1 || day > 31) return null;
+  const make = y => { const d = new Date(y, mon - 1, day); return d.getMonth() === mon - 1 ? d : null; };
+  if (year) return make(year);
+
+  const now = new Date(), y0 = now.getFullYear();
+  const cands = [y0 - 1, y0, y0 + 1].map(make).filter(Boolean);
+  const props = PropertiesService.getDocumentProperties();
+  const ts = props.getProperty('termStart'), te = props.getProperty('termEnd');
+  if (ts && te) {
+    const inTerm = cands.find(d => { const k = formatDateKey(d, tz); return k >= ts && k <= te; });
+    if (inTerm) return inTerm;
+  }
+  const cutoff = new Date(y0, now.getMonth(), now.getDate() - 45);
+  return cands.find(d => d >= cutoff) || make(y0);
+}
+
+// Converts dates as soon as they are typed (no refresh needed for the conversion itself).
+function onEdit(e) {
+  if (!e || !e.range) return;
+  const sheet = e.range.getSheet();
+  if (sheet.getName() !== SHEET_DAYS_OFF || e.range.getColumn() !== 1) return;
+  const tz = Session.getScriptTimeZone();
+  for (let i = 0; i < e.range.getNumRows(); i++) {
+    const row = e.range.getRow() + i;
+    if (row > 1) normalizeDayOffCell(sheet, row, tz);
+  }
+}
 
 // ====================== ✏️ Mark Attendance ======================
-function readAttendanceOverrides(ss, tz) {
+// Marks are matched by course + session number, so they survive reschedules.
+function readAttendanceOverrides(ss) {
   const sheet = ss.getSheetByName(SHEET_ATTENDANCE);
-  let map = {};
+  const map = {};
   if (sheet && sheet.getLastRow() > 3) {
-    const numRows = sheet.getLastRow() - 3;
-    const data = sheet.getRange(4, 1, numRows, 8).getValues();
-    data.forEach(r => {
-      const status = r[3];
-      const dateVal = r[4], slotIdx = r[5], course = r[6], sessionNum = r[7];
-      if (!dateVal || !course) return;
-      const dateKey = formatDateKey(new Date(dateVal), tz);
-      const key = dateKey + '|' + slotIdx + '|' + course + '|' + sessionNum;
-      if (status === ATT_STATUS.ATTENDED || status === ATT_STATUS.SKIPPED) map[key] = status;
+    sheet.getRange(4, 1, sheet.getLastRow() - 3, 8).getValues().forEach(r => {
+      const status = r[3], course = r[6], sessionNum = r[7];
+      if (!course) return;
+      if (status === ATT_STATUS.ATTENDED || status === ATT_STATUS.SKIPPED) map[course + '|' + sessionNum] = status;
     });
   }
   return map;
 }
 
-function writeAttendanceTab(ss, sessions, tz, overrideMap) {
+function writeAttendanceTab(ss, sessions, tz, overrideMap, todayKey) {
   const sheet = ss.getSheetByName(SHEET_ATTENDANCE) || ss.insertSheet(SHEET_ATTENDANCE);
-  sheet.clear();
-  sheet.clearConditionalFormatRules();
+  resetSheet(sheet);
 
-  const todayKey = formatDateKey(new Date(), tz);
-  // Exams/quizzes are compulsory — only regular classes need marking
-  const relevant = sessions.filter(s => s.type === 'class' && formatDateKey(s.date, tz) <= todayKey)
-    .slice().sort((a, b) => a.date - b.date || a.slotIndex - b.slotIndex);
+  const relevant = sessions.filter(s => s.type === 'class' && s.dateKey <= todayKey);
 
   sheet.getRange(1, 1, 1, 4).merge().setValue('✏️  Mark What You Actually Attended  ✏️')
     .setBackground(C.titleBg).setFontColor(C.titleText).setFontWeight('bold').setFontSize(14)
     .setHorizontalAlignment('center').setFontFamily(FONT);
-  sheet.getRange(2, 1, 1, 4).merge().setValue('Only today + past classes shown. Exams & quizzes are compulsory — not listed here.')
+  sheet.getRange(2, 1, 1, 4).merge().setValue('Only today + past classes shown. Exams & quizzes are compulsory, so not listed here.')
     .setFontColor(C.legendText).setFontStyle('italic').setFontSize(9)
     .setHorizontalAlignment('center').setFontFamily(FONT);
 
   if (!relevant.length) {
-    sheet.getRange(4, 1, 1, 4).merge().setValue('Nothing to mark yet — check back once classes start!')
-      .setBackground(C.bandLavender).setFontColor(C.legendText).setHorizontalAlignment('center').setFontFamily(FONT);
+    sheet.getRange(3, 1, 1, 4).merge().setValue('🌸  Nothing to mark yet. Check back once classes start!  🌸')
+      .setBackground(C.bandLavender).setFontColor(C.legendText).setFontWeight('bold')
+      .setHorizontalAlignment('center').setVerticalAlignment('middle').setFontFamily(FONT);
+    sheet.setRowHeight(3, 40);
+    sheet.setColumnWidth(1, 110); sheet.setColumnWidth(2, 170);
+    sheet.setColumnWidth(3, 90); sheet.setColumnWidth(4, 110);
     sheet.setTabColor(TAB_COLORS.attendance);
     return;
   }
 
-  const colHeaderRow = 3;
-  sheet.getRange(colHeaderRow, 1, 1, 4).setValues([['Date', 'Class', 'Room', 'Status']])
+  const headerRow = 3;
+  sheet.getRange(headerRow, 1, 1, 4).setValues([['Date', 'Class', 'Room', 'Status']])
     .setBackground(C.headerBg).setFontColor(C.headerText).setFontWeight('bold').setFontFamily(FONT).setHorizontalAlignment('center');
 
-  let row = colHeaderRow + 1;
-  let lastDateKey = null;
-  let bandToggle = 0;
-
+  let lastDateKey = null, band = 0;
+  const values = [], bgs = [], colors = [], weights = [];
   relevant.forEach(s => {
-    const dateKey = formatDateKey(s.date, tz);
-    if (dateKey !== lastDateKey) { bandToggle = 1 - bandToggle; lastDateKey = dateKey; }
-    const status = overrideMap[sessionKey(s, tz)] || '';
-    const dateLabel = Utilities.formatDate(s.date, tz, 'EEE, d MMM');
-    const classLabel = `${s.slotLabel.split(' ')[0]} · ${s.course} #${s.sessionNum}`;
-
-    sheet.getRange(row, 1, 1, 4).setValues([[dateLabel, classLabel, s.room, status]])
-      .setBackground(bandToggle ? C.bandPink : C.bandLavender).setFontFamily(FONT);
-    if (status === ATT_STATUS.ATTENDED) sheet.getRange(row, 4).setFontColor(C.attendText).setFontWeight('bold');
-    if (status === ATT_STATUS.SKIPPED) sheet.getRange(row, 4).setFontColor(C.skipText).setFontWeight('bold');
-
-    sheet.getRange(row, 5).setValue(s.date);
-    sheet.getRange(row, 6).setValue(s.slotIndex);
-    sheet.getRange(row, 7).setValue(s.course);
-    sheet.getRange(row, 8).setValue(s.sessionNum);
-    row++;
+    if (s.dateKey !== lastDateKey) { band = 1 - band; lastDateKey = s.dateKey; }
+    const status = overrideMap[attKey(s)] || '';
+    const bg = band ? C.bandPink : C.bandLavender;
+    values.push([Utilities.formatDate(s.date, tz, 'EEE, d MMM'), `${s.slotLabel.split(' ')[0]} · ${s.course} #${s.sessionNum}`, s.room, status, s.date, s.slotIndex, s.course, s.sessionNum]);
+    bgs.push([bg, bg, bg, bg]);
+    colors.push([status === ATT_STATUS.ATTENDED ? C.attendText : status === ATT_STATUS.SKIPPED ? C.skipText : '#000000']);
+    weights.push([status ? 'bold' : 'normal']);
   });
 
-  const statusRange = sheet.getRange(colHeaderRow + 1, 4, row - colHeaderRow - 1, 1);
-  statusRange.setDataValidation(SpreadsheetApp.newDataValidation()
-    .requireValueInList([ATT_STATUS.ATTENDED, ATT_STATUS.SKIPPED], true)
-    .setAllowInvalid(true).build());
+  const first = headerRow + 1, n = values.length;
+  sheet.getRange(first, 1, n, 3).setNumberFormat('@'); // keep date labels as English text in any locale
+  sheet.getRange(first, 1, n, 8).setValues(values);
+  sheet.getRange(first, 1, n, 4).setBackgrounds(bgs).setFontFamily(FONT);
+  sheet.getRange(first, 4, n, 1).setFontColors(colors).setFontWeights(weights)
+    .setDataValidation(SpreadsheetApp.newDataValidation()
+      .requireValueInList([ATT_STATUS.ATTENDED, ATT_STATUS.SKIPPED], true).setAllowInvalid(true).build());
 
-  sheet.getRange(colHeaderRow, 1, row - colHeaderRow, 4).setBorder(true, true, true, true, true, true, C.border, SpreadsheetApp.BorderStyle.SOLID);
+  sheet.getRange(headerRow, 1, n + 1, 4).setBorder(true, true, true, true, true, true, C.border, SpreadsheetApp.BorderStyle.SOLID);
   sheet.hideColumns(5, 4);
-  sheet.setColumnWidth(1, 110); sheet.setColumnWidth(2, 160);
+  sheet.setColumnWidth(1, 110); sheet.setColumnWidth(2, 170);
   sheet.setColumnWidth(3, 90); sheet.setColumnWidth(4, 110);
-  sheet.setFrozenRows(colHeaderRow);
+  sheet.setFrozenRows(headerRow);
   sheet.setTabColor(TAB_COLORS.attendance);
 }
 
 // ====================== 📌 Today's Classes ======================
-function writeTodayClasses(ss, sessions, tz) {
+function writeTodayClasses(ss, sessions, tz, todayKey, plan) {
   const sheet = ss.getSheetByName(SHEET_TODAY) || ss.insertSheet(SHEET_TODAY, 0);
-  sheet.clear();
-  sheet.clearConditionalFormatRules();
+  resetSheet(sheet);
 
-  const todayKey = formatDateKey(new Date(), tz);
-  const todaySessions = sessions.filter(s => formatDateKey(s.date, tz) === todayKey)
-    .slice().sort((a, b) => a.slotIndex - b.slotIndex);
+  const todaySessions = sessions.filter(s => s.dateKey === todayKey).slice().sort((a, b) => a.slotIndex - b.slotIndex);
   const todayDisplay = Utilities.formatDate(new Date(), tz, 'EEEE, d MMMM yyyy');
 
-  sheet.getRange(1, 1, 1, 4).merge().setValue(`📌  Today's Classes — ${todayDisplay}  📌`)
+  sheet.getRange(1, 1, 1, 4).merge().setValue(`📌  Today's Classes: ${todayDisplay}  📌`)
     .setBackground(C.titleBg).setFontColor(C.titleText).setFontWeight('bold').setFontSize(15)
     .setHorizontalAlignment('center').setFontFamily(FONT);
 
+  // One quiet status line; details live in the Conflicts tab
+  const over = plan.alerts.filter(a => a.indexOf('over its skip budget') !== -1).length;
+  const none = plan.alerts.length - over;
+  const notes = [];
+  if (over) notes.push(`${over} course${over > 1 ? 's' : ''} over skip budget`);
+  if (none) notes.push(`${none} with no skips left`);
+  if (plan.unmarkedTotal) notes.push(`${plan.unmarkedTotal} past class${plan.unmarkedTotal > 1 ? 'es' : ''} unmarked`);
+  const note = notes.length ? '⚠️ ' + notes.join('  ·  ') + '  ·  details in ' + SHEET_CONFLICTS : '✅ All courses within skip budget';
+  const dayNum = Math.floor(keyToDate(todayKey).getTime() / 86400000);
+  const line = DAILY_LINES.length ? DAILY_LINES[((dayNum % DAILY_LINES.length) + DAILY_LINES.length) % DAILY_LINES.length] : '';
+  sheet.getRange(2, 1, 1, 4).merge().setValue(line)
+    .setBackground(C.bandPink).setFontColor(C.titleBg).setFontWeight('bold')
+    .setFontSize(11).setHorizontalAlignment('center').setVerticalAlignment('middle').setFontFamily(FONT);
+  sheet.setRowHeight(2, 30);
+
+  sheet.getRange(3, 1, 1, 4).merge().setValue(note)
+    .setBackground(C.bandLavender).setFontColor(notes.length ? C.overText : C.safeText)
+    .setFontStyle('italic').setFontSize(9).setHorizontalAlignment('center').setVerticalAlignment('middle').setFontFamily(FONT);
+  sheet.setRowHeight(3, 24);
+
+  const headerRow = 4;
   if (!todaySessions.length) {
-    sheet.getRange(3, 1, 1, 4).merge().setValue('🌸  No classes today — enjoy the day off!  🌸')
+    sheet.getRange(headerRow, 1, 1, 4).merge().setValue('🌸  No classes today. Enjoy the day off!  🌸')
       .setBackground(C.attendBg).setFontColor(C.attendText).setFontWeight('bold').setFontSize(12)
-      .setHorizontalAlignment('center').setFontFamily(FONT);
-    sheet.setColumnWidths(1, 4, 180); sheet.setTabColor(TAB_COLORS.today);
-    moveSheetFirst(ss, sheet); return;
+      .setHorizontalAlignment('center').setVerticalAlignment('middle').setFontFamily(FONT);
+    sheet.setRowHeight(headerRow, 40);
+  } else {
+    sheet.getRange(headerRow, 1, 1, 4).setValues([['Slot', 'Course', 'Room', 'Status']])
+      .setBackground(C.headerBg).setFontColor(C.headerText).setFontWeight('bold').setFontFamily(FONT).setHorizontalAlignment('center');
+    let row = headerRow + 1;
+    todaySessions.forEach(s => {
+      let bg, statusText, textColor;
+      if (s.type === 'exam') { bg = C.examBg; statusText = '📋 COMPULSORY'; textColor = C.examText; }
+      else if (s.type === 'quiz') { bg = C.quizBg; statusText = '📝 COMPULSORY'; textColor = C.quizText; }
+      else {
+        bg = s.skipped ? C.skipBg : C.attendBg;
+        statusText = s.skipped ? '🚫 Skip' : '✓ Attend';
+        textColor = s.skipped ? C.skipText : C.attendText;
+      }
+      const courseLabel = s.type !== 'class' ? (s.examCode || s.course) : `${s.course} #${s.sessionNum}`;
+      sheet.getRange(row, 1, 1, 4).setValues([[s.slotLabel, courseLabel, s.room, statusText]]).setBackground(bg).setFontFamily(FONT);
+      sheet.getRange(row, 4).setFontColor(textColor).setFontWeight('bold');
+      if (s.type === 'class' && s.skipped) sheet.getRange(row, 2).setFontLine('line-through');
+      row++;
+    });
+    sheet.getRange(headerRow, 1, row - headerRow, 4).setBorder(true, true, true, true, true, true, C.border, SpreadsheetApp.BorderStyle.SOLID);
+    sheet.setFrozenRows(headerRow);
   }
-
-  const headerRow = 3;
-  sheet.getRange(headerRow, 1, 1, 4).setValues([['Slot', 'Course', 'Room', 'Status']])
-    .setBackground(C.headerBg).setFontColor(C.headerText).setFontWeight('bold').setFontFamily(FONT).setHorizontalAlignment('center');
-
-  let row = headerRow + 1;
-  todaySessions.forEach(s => {
-    let bg, statusText, textColor;
-    if (s.type === 'exam') {
-      bg = C.examBg; statusText = '📋 COMPULSORY'; textColor = C.examText;
-    } else if (s.type === 'quiz') {
-      bg = C.quizBg; statusText = '📝 COMPULSORY'; textColor = C.quizText;
-    } else {
-      bg = s.skipped ? C.skipBg : C.attendBg;
-      statusText = s.skipped ? '🚫 Skip' : '✓ Attend';
-      textColor = s.skipped ? C.skipText : C.attendText;
-    }
-
-    const courseLabel = s.type !== 'class' ? `${s.examCode || s.course}` : `${s.course} #${s.sessionNum}`;
-    sheet.getRange(row, 1, 1, 4).setValues([[s.slotLabel, courseLabel, s.room, statusText]])
-      .setBackground(bg).setFontFamily(FONT);
-    sheet.getRange(row, 4).setFontColor(textColor).setFontWeight('bold');
-    if (s.type === 'class' && s.skipped) sheet.getRange(row, 2).setFontLine('line-through');
-    row++;
-  });
-
-  sheet.getRange(headerRow, 1, row - headerRow, 4).setBorder(true, true, true, true, true, true, C.border, SpreadsheetApp.BorderStyle.SOLID);
-  sheet.setColumnWidths(1, 1, 160); sheet.setColumnWidths(2, 1, 160);
-  sheet.setColumnWidths(3, 1, 120); sheet.setColumnWidths(4, 1, 130);
-  sheet.setFrozenRows(headerRow);
+  sheet.setColumnWidth(1, 160); sheet.setColumnWidth(2, 160);
+  sheet.setColumnWidth(3, 120); sheet.setColumnWidth(4, 130);
   sheet.setTabColor(TAB_COLORS.today);
-  moveSheetFirst(ss, sheet);
+  ss.setActiveSheet(sheet); ss.moveActiveSheet(1);
 }
 
-function moveSheetFirst(ss, sheet) { ss.setActiveSheet(sheet); ss.moveActiveSheet(1); }
-
-// ====================== 🌸 My Courses (grid with lunch column) ======================
+// ====================== 🌸 My Courses grid ======================
 function writeMyCoursesGrid(ss, sessions, tz) {
   const sheet = ss.getSheetByName(SHEET_MY_COURSES) || ss.insertSheet(SHEET_MY_COURSES);
-  sheet.clear();
-  sheet.clearConditionalFormatRules();
+  resetSheet(sheet);
   if (!sessions.length) return;
 
-  const numCols = 1 + DISPLAY_SLOTS.length; // 1 date col + 9 slots + 1 lunch = 11
+  const nSlots = SLOT_LABELS.length;
+  const numCols = 1 + nSlots;
 
-  sheet.getRange(1, 1).setBackground(C.titleBg).setFontFamily(FONT);
+  sheet.getRange(1, 1).setBackground(C.titleBg);
   sheet.getRange(1, 2, 1, numCols - 1).merge().setValue('🌸  My Courses Timetable  🌸')
     .setBackground(C.titleBg).setFontColor(C.titleText).setFontWeight('bold').setFontSize(15)
     .setHorizontalAlignment('center').setFontFamily(FONT);
-
-  sheet.getRange(2, 1).setBackground(C.bandLavender).setFontFamily(FONT);
+  sheet.getRange(2, 1).setBackground(C.bandLavender);
   sheet.getRange(2, 2, 1, numCols - 1).merge()
     .setValue('✓ = attend  ·  🚫 = skip  ·  📝 = quiz (compulsory)  ·  📋 = end term (compulsory)')
     .setFontColor(C.legendText).setFontStyle('italic').setFontSize(9)
     .setHorizontalAlignment('center').setFontFamily(FONT);
 
   const headerRow = 3;
-  sheet.getRange(headerRow, 1).setValue('Date');
-  DISPLAY_SLOTS.forEach((slotIdx, dispIdx) => {
-    const col = 2 + dispIdx;
-    if (slotIdx === -1) {
-      sheet.getRange(headerRow, col).setValue('🍽️ Lunch');
-    } else {
-      sheet.getRange(headerRow, col).setValue(SLOT_LABELS[slotIdx]);
-    }
-  });
-  sheet.getRange(headerRow, 1, 1, numCols).setBackground(C.headerBg).setFontColor(C.headerText)
-    .setFontWeight('bold').setHorizontalAlignment('center').setFontFamily(FONT);
+  const header = ['Date'].concat(SLOT_LABELS.map((l, i) => i === LUNCH_SLOT ? '🍽️ Lunch' : l));
+  sheet.getRange(headerRow, 1, 1, numCols).setValues([header])
+    .setBackground(C.headerBg).setFontColor(C.headerText).setFontWeight('bold').setHorizontalAlignment('center').setFontFamily(FONT).setWrap(true);
 
-  const minDate = new Date(Math.min(...sessions.map(s => s.date.getTime())));
-  const maxDate = new Date(Math.max(...sessions.map(s => s.date.getTime())));
+  const grid = {};
+  sessions.forEach(s => { const k = s.dateKey + '|' + s.slotIndex; (grid[k] = grid[k] || []).push(s); });
 
-  let grid = {};
-  sessions.forEach(s => {
-    const key = formatDateKey(s.date, tz) + '|' + s.slotIndex;
-    (grid[key] = grid[key] || []).push(s);
-  });
-
-  let dateLabels = [], richRows = [], bgRows = [];
-  let cursor = new Date(minDate);
+  const minKey = sessions[0].dateKey, maxKey = sessions[sessions.length - 1].dateKey;
+  const dateLabels = [], richRows = [], bgRows = [], dateBand = [];
+  const cursor = keyToDate(minKey), end = keyToDate(maxKey);
   let dayCount = 0;
-  while (cursor <= maxDate) {
+  while (cursor <= end) {
     const dateKey = formatDateKey(cursor, tz);
     dateLabels.push([Utilities.formatDate(cursor, tz, 'EEEE') + '\n' + Utilities.formatDate(cursor, tz, 'd MMM yyyy')]);
-    let richRow = [], bgRow = [];
-    DISPLAY_SLOTS.forEach(slotIdx => {
-      if (slotIdx === -1) {
-        richRow.push(SpreadsheetApp.newRichTextValue().setText('').build());
-        bgRow.push(C.lunchBg);
-      } else {
-        const cellSessions = grid[dateKey + '|' + slotIdx] || [];
-        const cell = buildSlotCell(cellSessions);
-        richRow.push(cell.richText);
-        bgRow.push(cell.background);
-      }
-    });
-    richRows.push(richRow);
-    bgRows.push(bgRow);
+    const richRow = [], bgRow = [];
+    for (let slot = 0; slot < nSlots; slot++) {
+      const cell = buildSlotCell(grid[dateKey + '|' + slot] || [], slot === LUNCH_SLOT);
+      richRow.push(cell.richText); bgRow.push(cell.background);
+    }
+    richRows.push(richRow); bgRows.push(bgRow);
+    dateBand.push([dayCount % 2 === 0 ? C.bandPink : C.bandLavender]);
     cursor.setDate(cursor.getDate() + 1);
     dayCount++;
   }
 
-  const dataStartRow = headerRow + 1;
-  sheet.getRange(dataStartRow, 1, dayCount, 1).setValues(dateLabels)
+  const dataStart = headerRow + 1;
+  sheet.getRange(dataStart, 1, dayCount, 1).setValues(dateLabels).setBackgrounds(dateBand)
     .setFontWeight('bold').setFontFamily(FONT).setVerticalAlignment('middle');
-  sheet.getRange(dataStartRow, 2, dayCount, DISPLAY_SLOTS.length).setRichTextValues(richRows);
-  sheet.getRange(dataStartRow, 2, dayCount, DISPLAY_SLOTS.length).setBackgrounds(bgRows);
-
-  let dateBand = [];
-  for (let i = 0; i < dayCount; i++) dateBand.push([i % 2 === 0 ? C.bandPink : C.bandLavender]);
-  sheet.getRange(dataStartRow, 1, dayCount, 1).setBackgrounds(dateBand);
-
+  sheet.getRange(dataStart, 2, dayCount, nSlots).setRichTextValues(richRows).setBackgrounds(bgRows)
+    .setFontFamily(FONT).setFontSize(9).setWrap(true).setVerticalAlignment('middle');
   sheet.getRange(headerRow, 1, dayCount + 1, numCols)
     .setBorder(true, true, true, true, true, true, C.border, SpreadsheetApp.BorderStyle.SOLID);
-  sheet.getRange(dataStartRow, 2, dayCount, DISPLAY_SLOTS.length)
-    .setFontFamily(FONT).setFontSize(9).setWrap(true).setVerticalAlignment('middle');
 
   sheet.setColumnWidth(1, 115);
-  DISPLAY_SLOTS.forEach((slotIdx, dispIdx) => {
-    sheet.setColumnWidth(2 + dispIdx, slotIdx === -1 ? 70 : 125);
-  });
-  sheet.setRowHeights(dataStartRow, dayCount, 46);
+  for (let slot = 0; slot < nSlots; slot++) sheet.setColumnWidth(2 + slot, slot === LUNCH_SLOT ? 70 : 125);
+  sheet.setRowHeights(dataStart, dayCount, 46);
   sheet.setFrozenRows(headerRow);
   sheet.setFrozenColumns(1);
   sheet.setTabColor(TAB_COLORS.myCourses);
 }
 
-function buildSlotCell(cellSessions) {
+function buildSlotCell(cellSessions, isLunch) {
   if (!cellSessions.length) {
-    return { richText: SpreadsheetApp.newRichTextValue().setText('').build(), background: C.emptyBg };
+    return { richText: SpreadsheetApp.newRichTextValue().setText('').build(), background: isLunch ? C.lunchBg : C.emptyBg };
   }
-
   const sorted = cellSessions.slice().sort((a, b) => {
     const order = s => s.type === 'exam' ? 0 : s.type === 'quiz' ? 1 : s.skipped ? 3 : 2;
     return order(a) - order(b);
   });
-
   const hasExam = sorted.some(s => s.type === 'exam');
   const hasQuiz = sorted.some(s => s.type === 'quiz');
   const classItems = sorted.filter(s => s.type === 'class');
-  const allClassesSkipped = classItems.length > 0 && classItems.every(s => s.skipped);
+  const allSkipped = classItems.length > 0 && classItems.every(s => s.skipped);
 
-  let bg;
-  if (hasExam) bg = C.examBg;
-  else if (hasQuiz) bg = C.quizBg;
-  else if (allClassesSkipped) bg = C.skipBg;
-  else bg = C.attendBg;
+  const bg = hasExam ? C.examBg : hasQuiz ? C.quizBg : allSkipped ? C.skipBg : C.attendBg;
+  const multi = sorted.length > 1;
 
-  let parts = [];
+  const parts = [];
   sorted.forEach(s => {
-    if (s.type === 'exam') {
-      parts.push({ text: `📋 ${s.examCode}`, skipped: false, color: C.examText, bold: true });
-      parts.push({ text: `(${s.room})`, skipped: false, color: C.examText, bold: false });
-    } else if (s.type === 'quiz') {
-      parts.push({ text: `📝 ${s.examCode}`, skipped: false, color: C.quizText, bold: true });
-      parts.push({ text: `(${s.room})`, skipped: false, color: C.quizText, bold: false });
+    if (s.type === 'exam' || s.type === 'quiz') {
+      const col = s.type === 'exam' ? C.examText : C.quizText;
+      parts.push({ text: `${s.type === 'exam' ? '📋' : '📝'} ${s.examCode}`, skipped: false, color: col, bold: true });
+      parts.push({ text: `(${s.room})`, skipped: false, color: col, bold: false });
     } else {
-      const marker = classItems.length > 1 ? (s.skipped ? '🚫 ' : '✓ ') : '';
-      parts.push({ text: `${marker}${s.course} #${s.sessionNum}`, skipped: s.skipped, color: s.skipped ? C.skipText : C.attendText, bold: false });
-      parts.push({ text: `(${s.room})`, skipped: s.skipped, color: s.skipped ? C.skipText : C.attendText, bold: false });
+      const marker = multi ? (s.skipped ? '🚫 ' : '✓ ') : '';
+      const col = s.skipped ? C.skipText : C.attendText;
+      parts.push({ text: `${marker}${s.course} #${s.sessionNum}`, skipped: s.skipped, color: col, bold: false });
+      parts.push({ text: `(${s.room})`, skipped: s.skipped, color: col, bold: false });
     }
   });
 
-  const fullText = parts.map(p => p.text).join('\n');
-  const builder = SpreadsheetApp.newRichTextValue().setText(fullText);
+  const builder = SpreadsheetApp.newRichTextValue().setText(parts.map(p => p.text).join('\n'));
   let pos = 0;
   parts.forEach(p => {
-    const start = pos, end = pos + p.text.length;
     let style = SpreadsheetApp.newTextStyle().setForegroundColor(p.color);
     if (p.skipped) style = style.setStrikethrough(true);
     if (p.bold) style = style.setBold(true);
-    builder.setTextStyle(start, end, style.build());
-    pos = end + 1;
+    builder.setTextStyle(pos, pos + p.text.length, style.build());
+    pos += p.text.length + 1;
   });
-
   return { richText: builder.build(), background: bg };
 }
 
 // ====================== ⚠️ Conflicts ======================
-function writeConflicts(ss, totals, skipBudget, skipsUsed, decisions, tz) {
+function writeConflicts(ss, courses, plan, tz) {
   const sheet = ss.getSheetByName(SHEET_CONFLICTS) || ss.insertSheet(SHEET_CONFLICTS);
-  sheet.clear(); sheet.clearConditionalFormatRules();
+  resetSheet(sheet);
+  const W = 10;
   let row = 1;
 
-  sheet.getRange(row, 1, 1, 6).merge().setValue('⚠️  Conflict Resolutions — Smart Skip Plan  ⚠️')
+  sheet.getRange(row, 1, 1, W).merge().setValue('⚠️  Conflict Resolutions: Smart Skip Plan  ⚠️')
     .setBackground(C.titleBg).setFontColor(C.titleText).setFontWeight('bold').setFontSize(14)
     .setHorizontalAlignment('center').setFontFamily(FONT);
   row += 2;
 
-  sheet.getRange(row, 1).setValue('📊  Skip Budget Overview').setFontWeight('bold').setFontColor(C.legendText).setFontFamily(FONT); row++;
-  sheet.getRange(row, 1, 1, 6).setValues([['Course', 'Total Classes', 'Skip Budget', 'Skips Used', 'Remaining', 'Status']])
-    .setBackground(C.headerBg).setFontColor(C.headerText).setFontWeight('bold').setFontFamily(FONT).setHorizontalAlignment('center'); row++;
-  const budgetStartRow = row;
-  MY_COURSES.forEach((c, i) => {
-    const remaining = skipBudget[c] - skipsUsed[c];
-    sheet.getRange(row, 1, 1, 6).setValues([[c, totals[c], skipBudget[c], skipsUsed[c], remaining, remaining >= 0 ? '✅ Safe' : '❗ Over Budget']])
-      .setBackground(i % 2 === 0 ? C.bandPink : C.bandLavender).setFontFamily(FONT);
-    sheet.getRange(row, 6).setBackground(remaining >= 0 ? C.safeBg : C.overBg).setFontColor(remaining >= 0 ? C.safeText : C.overText).setFontWeight('bold');
-    row++;
+  sheet.getRange(row, 1).setValue('📊  Skip Budget & Attendance').setFontWeight('bold').setFontColor(C.legendText).setFontFamily(FONT); row++;
+  const hdr = ['Course', 'Total Classes', 'Skip Budget', 'Skips Planned', 'Remaining', 'Status', 'Projected Final %', 'Held So Far', 'Attended So Far', 'Current %'];
+  const STATUS_COL = 6;
+  sheet.getRange(row, 1, 1, W).setValues([hdr])
+    .setBackground(C.headerBg).setFontColor(C.headerText).setFontWeight('bold').setFontFamily(FONT).setHorizontalAlignment('center').setWrap(true);
+  row++;
+  const budgetStart = row;
+  const rows = [], bgs = [], statusStyle = [];
+  courses.forEach((c, i) => {
+    const t = plan.totals[c], b = plan.budget[c], u = plan.used[c], rem = b - u, st = plan.stats[c];
+    const status = rem < 0 ? '❗ Over Budget' : rem === 0 ? '⚠️ No skips left' : '✅ Safe';
+    rows.push([c, t, b, u, rem, status, pct(t - u, t), st.held, st.attended, pct(st.attended, st.held)]);
+    const band = i % 2 === 0 ? C.bandPink : C.bandLavender;
+    const rowBg = new Array(W).fill(band);
+    rowBg[STATUS_COL - 1] = rem < 0 ? C.overBg : rem === 0 ? C.warnBg : C.safeBg;
+    bgs.push(rowBg);
+    statusStyle.push([rem < 0 ? C.overText : rem === 0 ? C.warnText : C.safeText]);
   });
-  sheet.getRange(budgetStartRow - 1, 1, row - budgetStartRow + 1, 6).setBorder(true, true, true, true, true, true, C.border, SpreadsheetApp.BorderStyle.SOLID);
+  if (rows.length) {
+    sheet.getRange(budgetStart, 1, rows.length, W).setValues(rows).setBackgrounds(bgs).setFontFamily(FONT).setHorizontalAlignment('center');
+    sheet.getRange(budgetStart, 1, rows.length, 1).setFontWeight('bold').setHorizontalAlignment('left');
+    sheet.getRange(budgetStart, STATUS_COL, rows.length, 1).setFontColors(statusStyle).setFontWeight('bold');
+    row += rows.length;
+  }
+  sheet.getRange(budgetStart - 1, 1, rows.length + 1, W).setBorder(true, true, true, true, true, true, C.border, SpreadsheetApp.BorderStyle.SOLID);
   row++;
 
   sheet.getRange(row, 1).setValue('📋  Conflict-by-Conflict Decisions').setFontWeight('bold').setFontColor(C.legendText).setFontFamily(FONT); row++;
   sheet.getRange(row, 1, 1, 6).setValues([['Date', 'Time Slot', 'Conflicting Classes', 'Attend', 'Skip', 'Why This Decision']])
-    .setBackground(C.headerBg).setFontColor(C.headerText).setFontWeight('bold').setFontFamily(FONT).setHorizontalAlignment('center'); row++;
-  const decisionStartRow = row;
-  decisions.forEach((d, i) => {
-    sheet.getRange(row, 1, 1, 6).setValues([[formatDateDisplay(d.date, tz), d.slot, d.courses, d.attend, d.skip, d.reason]])
-      .setBackground(i % 2 === 0 ? C.bandPink : C.bandLavender).setFontFamily(FONT).setWrap(true).setVerticalAlignment('middle');
-    sheet.getRange(row, 4).setFontColor(C.attendText).setFontWeight('bold');
-    sheet.getRange(row, 5).setFontColor(C.skipText).setFontWeight('bold');
-    row++;
-  });
-  if (decisions.length) sheet.getRange(decisionStartRow - 1, 1, row - decisionStartRow + 1, 6).setBorder(true, true, true, true, true, true, C.border, SpreadsheetApp.BorderStyle.SOLID);
+    .setBackground(C.headerBg).setFontColor(C.headerText).setFontWeight('bold').setFontFamily(FONT).setHorizontalAlignment('center');
+  row++;
+  const decStart = row;
+  if (plan.decisions.length) {
+    const dv = plan.decisions.map(d => [formatDateDisplay(d.date, tz), d.slot, d.courses, d.attend, d.skip, d.reason]);
+    const dbg = plan.decisions.map((d, i) => new Array(6).fill(i % 2 === 0 ? C.bandPink : C.bandLavender));
+    sheet.getRange(decStart, 1, dv.length, 1).setNumberFormat('@'); // plain text: same in any locale
+    sheet.getRange(decStart, 1, dv.length, 6).setValues(dv).setBackgrounds(dbg).setFontFamily(FONT).setWrap(true).setVerticalAlignment('middle');
+    sheet.getRange(decStart, 1, dv.length, 1).setWrap(false).setHorizontalAlignment('left');
+    sheet.getRange(decStart, 4, dv.length, 1).setFontColor(C.attendText).setFontWeight('bold');
+    sheet.getRange(decStart, 5, dv.length, 1).setFontColor(C.skipText).setFontWeight('bold');
+    sheet.getRange(decStart - 1, 1, dv.length + 1, 6).setBorder(true, true, true, true, true, true, C.border, SpreadsheetApp.BorderStyle.SOLID);
+  } else {
+    sheet.getRange(decStart, 1, 1, 6).merge().setValue('No clashes this term 🎉').setBackground(C.attendBg).setFontColor(C.attendText).setHorizontalAlignment('center').setFontFamily(FONT);
+  }
 
-  sheet.setColumnWidths(1, 1, 130); sheet.setColumnWidths(2, 1, 140);
-  sheet.setColumnWidths(3, 2, 220); sheet.setColumnWidths(5, 1, 160); sheet.setColumnWidths(6, 1, 320);
-  sheet.setFrozenRows(3);
+  sheet.setColumnWidth(1, 130); sheet.setColumnWidth(2, 140);
+  sheet.setColumnWidth(3, 220); sheet.setColumnWidth(4, 200); sheet.setColumnWidth(5, 160); sheet.setColumnWidth(6, 340);
+  for (let c = 7; c <= W; c++) sheet.setColumnWidth(c, 95);
+  sheet.setFrozenRows(1);
   sheet.setTabColor(TAB_COLORS.conflicts);
 }
 
 // ====================== 📊 Weekly Summary ======================
-function writeWeeklySummary(ss, sessions, totals, skipBudget, skipsUsed, tz) {
+// One row per week, one column per course: how many classes to attend. Current week highlighted.
+// A stacked column chart below shows the same thing visually.
+const COURSE_COLORS = ['#F4A6C1', '#C3A6E0', '#A8DCC3', '#F7C59F', '#9FC9F0', '#F3D27A', '#E8A0BF', '#B5D99C', '#D8B4E2', '#FFB4A2'];
+
+function writeWeeklySummary(ss, sessions, courses, plan, tz) {
   const sheet = ss.getSheetByName(SHEET_WEEKLY) || ss.insertSheet(SHEET_WEEKLY);
-  sheet.clear(); sheet.clearConditionalFormatRules();
-  if (!sessions.length) return;
+  resetSheet(sheet);
+  if (!sessions.length || !courses.length) return;
 
-  const allDates = sessions.map(s => s.date.getTime());
-  let weekStart = new Date(Math.min(...allDates));
-  weekStart.setDate(weekStart.getDate() - ((weekStart.getDay() + 6) % 7));
-  const maxDate = new Date(Math.max(...allDates));
-
-  let weeks = [];
-  let cursor = new Date(weekStart);
-  while (cursor <= maxDate) { weeks.push(new Date(cursor)); cursor.setDate(cursor.getDate() + 7); }
-
-  let header = ['Subject', 'Skip Budget', 'Total Classes'];
-  weeks.forEach(w => header.push(Utilities.formatDate(w, tz, 'd MMM')));
-  header.push('Classes to Attend', 'Skips Used', 'Skips Left');
-
-  sheet.getRange(1, 1).setBackground(C.titleBg).setFontFamily(FONT);
-  sheet.getRange(1, 2, 1, header.length - 1).merge().setValue('📊  Weekly Summary — Classes to Attend per Subject  📊')
-    .setBackground(C.titleBg).setFontColor(C.titleText).setFontWeight('bold').setFontSize(14)
-    .setHorizontalAlignment('center').setFontFamily(FONT);
-
-  sheet.getRange(2, 1, 1, header.length).setValues([header])
-    .setBackground(C.headerBg).setFontColor(C.headerText).setFontWeight('bold').setFontFamily(FONT).setHorizontalAlignment('center');
-
-  let totalsRow = ['TOTAL', 0, 0, ...weeks.map(() => 0), 0, 0, 0];
-  const weeklyColStart = 4;
-
-  MY_COURSES.forEach((c, idx) => {
-    const r = 3 + idx;
-    let rowData = [c, skipBudget[c], totals[c]];
-    weeks.forEach((w, wi) => {
-      const wEnd = new Date(w); wEnd.setDate(wEnd.getDate() + 6);
-      const count = sessions.filter(s => s.course === c && s.type === 'class' && !s.skipped && s.date >= w && s.date <= wEnd).length;
-      rowData.push(count || '');
-      totalsRow[3 + wi] += count;
-    });
-    const attend = totals[c] - skipsUsed[c];
-    rowData.push(attend, skipsUsed[c], skipBudget[c] - skipsUsed[c]);
-    sheet.getRange(r, 1, 1, header.length).setValues([rowData])
-      .setBackground(idx % 2 === 0 ? C.bandPink : C.bandLavender).setFontFamily(FONT);
-    sheet.getRange(r, 1).setFontWeight('bold');
-    totalsRow[1] += skipBudget[c]; totalsRow[2] += totals[c];
-    totalsRow[header.length - 3] += attend; totalsRow[header.length - 2] += skipsUsed[c]; totalsRow[header.length - 1] += (skipBudget[c] - skipsUsed[c]);
-  });
-
-  const totalRowNum = 3 + MY_COURSES.length;
-  sheet.getRange(totalRowNum, 1, 1, header.length).setValues([totalsRow])
-    .setBackground(C.totalBg).setFontColor(C.totalText).setFontWeight('bold').setFontFamily(FONT);
-  sheet.getRange(2, 1, totalRowNum - 1, header.length).setBorder(true, true, true, true, true, true, C.border, SpreadsheetApp.BorderStyle.SOLID);
-
-  if (weeks.length) {
-    const heatRange = sheet.getRange(3, weeklyColStart, MY_COURSES.length, weeks.length);
-    sheet.setConditionalFormatRules([SpreadsheetApp.newConditionalFormatRule()
-      .setGradientMinpoint(C.bandPink)
-      .setGradientMidpointWithValue('#F0D9E8', SpreadsheetApp.InterpolationType.PERCENTILE, '50')
-      .setGradientMaxpoint('#D98AB3')
-      .setRanges([heatRange]).build()]);
+  const todayKey = formatDateKey(new Date(), tz);
+  const first = keyToDate(sessions[0].dateKey);
+  first.setDate(first.getDate() - ((first.getDay() + 6) % 7)); // back to Monday
+  const last = keyToDate(sessions[sessions.length - 1].dateKey);
+  const weeks = [];
+  for (const d = new Date(first); d <= last; d.setDate(d.getDate() + 7)) {
+    const end = new Date(d); end.setDate(end.getDate() + 6);
+    weeks.push({ start: formatDateKey(d, tz), end: formatDateKey(end, tz),
+      label: Utilities.formatDate(d, tz, 'd MMM') + ' - ' + Utilities.formatDate(end, tz, 'd MMM') });
   }
 
-  sheet.setColumnWidth(1, 110);
-  for (let i = 1; i < header.length; i++) sheet.setColumnWidth(1 + i, 85);
-  sheet.setFrozenRows(2); sheet.setFrozenColumns(1);
+  const counts = weeks.map(() => courses.map(() => 0));
+  sessions.forEach(s => {
+    if (s.type !== 'class' || s.skipped) return;
+    const ci = courses.indexOf(s.course); if (ci === -1) return;
+    const wi = weeks.findIndex(w => s.dateKey >= w.start && s.dateKey <= w.end);
+    if (wi !== -1) counts[wi][ci]++;
+  });
+
+  const W = courses.length + 2;
+  sheet.getRange(1, 1, 1, W).merge().setValue('📊  Weekly Summary  📊')
+    .setBackground(C.titleBg).setFontColor(C.titleText).setFontWeight('bold').setFontSize(14).setHorizontalAlignment('center');
+  sheet.getRange(2, 1, 1, W).merge()
+    .setValue('Number of classes to attend each week, after skips. 📍 = this week. Skip budgets are in ' + SHEET_CONFLICTS + '.')
+    .setFontColor(C.legendText).setFontStyle('italic').setFontSize(9).setHorizontalAlignment('center');
+
+  const headerRow = 3, dataStart = 4;
+  sheet.getRange(headerRow, 1, 1, W).setValues([['Week'].concat(courses).concat(['Total'])])
+    .setBackground(C.headerBg).setFontColor(C.headerText).setFontWeight('bold').setHorizontalAlignment('center').setWrap(true);
+
+  let currentIdx = -1;
+  const rows = weeks.map((w, i) => {
+    const isNow = todayKey >= w.start && todayKey <= w.end;
+    if (isNow) currentIdx = i;
+    return [(isNow ? '📍 ' : '') + w.label].concat(counts[i]).concat([counts[i].reduce((a, b) => a + b, 0)]);
+  });
+  const bgs = rows.map((r, i) => new Array(W).fill(i === currentIdx ? C.attendBg : i % 2 === 0 ? C.bandPink : C.bandLavender));
+  sheet.getRange(dataStart, 1, rows.length, W).setValues(rows).setBackgrounds(bgs)
+    .setHorizontalAlignment('center').setNumberFormat('0;-0;""');
+  sheet.getRange(dataStart, 1, rows.length, 1).setHorizontalAlignment('left').setFontWeight('bold').setFontColor(C.totalText);
+  sheet.getRange(dataStart, W, rows.length, 1).setFontWeight('bold').setFontColor(C.totalText);
+  if (currentIdx !== -1) sheet.getRange(dataStart + currentIdx, 1, 1, W).setFontWeight('bold').setFontColor(C.attendText);
+
+  const totalRow = dataStart + rows.length;
+  const colTotals = courses.map((c, ci) => counts.reduce((a, r) => a + r[ci], 0));
+  sheet.getRange(totalRow, 1, 1, W).setValues([['Whole term'].concat(colTotals).concat([colTotals.reduce((a, b) => a + b, 0)])])
+    .setBackground(C.totalBg).setFontColor(C.totalText).setFontWeight('bold').setHorizontalAlignment('center');
+  sheet.getRange(totalRow, 1).setHorizontalAlignment('left');
+  sheet.getRange(headerRow, 1, totalRow - headerRow + 1, W)
+    .setBorder(true, true, true, true, true, true, C.border, SpreadsheetApp.BorderStyle.SOLID);
+
+  sheet.getRange(1, 1, totalRow, W).setFontFamily(FONT).setVerticalAlignment('middle');
+  sheet.setColumnWidth(1, 140);
+  for (let c = 2; c < W; c++) sheet.setColumnWidth(c, 78);
+  sheet.setColumnWidth(W, 70);
+  sheet.setRowHeight(headerRow, 32);
+  sheet.setFrozenRows(headerRow);
+
+  // ---------- Charts ----------
+  const colors = courses.map((c, i) => COURSE_COLORS[i % COURSE_COLORS.length]);
+  const plum = '#5B3D6B', mauve = '#9C7FA8', blush = '#FFF7FB';
+  const txt = (size, bold) => ({ color: mauve, fontName: FONT, fontSize: size, bold: !!bold });
+
+  // Small helper table for the donut (whole-term split), styled to match
+  const helpCol = W + 2;
+  sheet.getRange(headerRow, helpCol, 1, 2).setValues([['Course', 'Classes']])
+    .setBackground(C.headerBg).setFontColor(C.headerText).setFontWeight('bold').setHorizontalAlignment('center');
+  sheet.getRange(dataStart, helpCol, courses.length, 2).setValues(courses.map((c, i) => [c, colTotals[i]]))
+    .setBackgrounds(courses.map((c, i) => [colors[i], i % 2 === 0 ? C.bandPink : C.bandLavender]))
+    .setFontColor(plum).setHorizontalAlignment('center');
+  sheet.getRange(headerRow, helpCol, courses.length + 1, 2)
+    .setBorder(true, true, true, true, true, true, C.border, SpreadsheetApp.BorderStyle.SOLID);
+  sheet.getRange(headerRow, helpCol, courses.length + 1, 2).setFontFamily(FONT);
+  sheet.setColumnWidth(W + 1, 24); sheet.setColumnWidth(helpCol, 90); sheet.setColumnWidth(helpCol + 1, 70);
+
+  SpreadsheetApp.flush(); // make sure the table is saved before the charts read it
+
+  // 1) Stacked bars per course + smooth total line with labels
+  const totalSeries = courses.length; // index of the Total series
+  const series = {};
+  courses.forEach((c, i) => series[i] = { type: 'bars', color: colors[i] });
+  series[totalSeries] = {
+    type: 'line', color: plum, lineWidth: 2, pointSize: 7, curveType: 'function', dataLabel: 'value'
+  };
+  const tableWidth = 140 + 78 * courses.length + 70;
+  const weekly = sheet.newChart()
+    .setChartType(Charts.ChartType.COMBO)
+    .addRange(sheet.getRange(headerRow, 1, rows.length + 1, courses.length + 2))
+    .setNumHeaders(1)
+    .setOption('seriesType', 'bars')
+    .setOption('isStacked', true)
+    .setOption('series', series)
+    .setOption('title', '🌸  Classes to attend each week')
+    .setOption('titleTextStyle', { color: plum, fontName: FONT, fontSize: 15, bold: true })
+    .setOption('fontName', FONT)
+    .setOption('backgroundColor', blush)
+    .setOption('legend', { position: 'top', textStyle: txt(11) })
+    .setOption('hAxis', { textStyle: txt(10), slantedText: true, slantedTextAngle: 30 })
+    .setOption('vAxis', { format: '0', minValue: 0, textStyle: txt(10), gridlines: { color: '#F3E4EE' } })
+    .setOption('bar', { groupWidth: '55%' })
+    .setOption('width', tableWidth)
+    .setOption('height', 420)
+    .setPosition(totalRow + 2, 1, 0, 0)
+    .build();
+  sheet.insertChart(weekly);
+
+  // 2) Donut: whole-term split by course
+  const donut = sheet.newChart()
+    .setChartType(Charts.ChartType.PIE)
+    .addRange(sheet.getRange(headerRow, helpCol, courses.length + 1, 2))
+    .setNumHeaders(1)
+    .setOption('pieHole', 0.55)
+    .setOption('colors', colors)
+    .setOption('title', '💖  Whole term split')
+    .setOption('titleTextStyle', { color: plum, fontName: FONT, fontSize: 15, bold: true })
+    .setOption('fontName', FONT)
+    .setOption('backgroundColor', blush)
+    .setOption('pieSliceText', 'value')
+    .setOption('pieSliceTextStyle', { color: plum, fontName: FONT, fontSize: 12, bold: true })
+    .setOption('pieSliceBorderColor', '#FFFFFF')
+    .setOption('legend', { position: 'right', textStyle: txt(11) })
+    .setOption('width', 420)
+    .setOption('height', 420)
+    .setPosition(totalRow + 2, helpCol, 0, 0)
+    .build();
+  sheet.insertChart(donut);
+
   sheet.setTabColor(TAB_COLORS.weekly);
 }
 
@@ -653,34 +960,82 @@ function writeWeeklySummary(ss, sessions, totals, skipBudget, skipsUsed, tz) {
 function styleDaysOffTab(ss) {
   const sheet = ss.getSheetByName(SHEET_DAYS_OFF);
   if (!sheet) return;
-  sheet.getRange(1, 1).setBackground(C.daysOffHeaderBg).setFontColor(C.daysOffText).setFontWeight('bold').setFontFamily(FONT);
-  const lastRow = Math.max(sheet.getLastRow(), 1);
-  if (lastRow > 1) {
-    for (let r = 2; r <= lastRow; r++) {
-      sheet.getRange(r, 1).setBackground(r % 2 === 0 ? C.bandLavender : C.bandPink).setFontFamily(FONT);
-    }
-  }
-  sheet.setColumnWidth(1, 150);
+  sheet.getRange(1, 1, 1, 2).setValues([['Date (DD/MM)', 'Day']])
+    .setBackground(C.daysOffHeaderBg).setFontColor(C.daysOffText).setFontWeight('bold').setFontFamily(FONT);
+  sheet.setHiddenGridlines(true);
+  const rows = Math.max(sheet.getLastRow(), 1) + 20;
+  const bands = [];
+  for (let r = 2; r <= rows; r++) { const b = r % 2 === 0 ? C.bandLavender : C.bandPink; bands.push([b, b]); }
+  sheet.getRange(2, 1, rows - 1, 2).setBackgrounds(bands).setFontFamily(FONT);
+  sheet.getRange(2, 1, rows - 1, 1).setHorizontalAlignment('center');
+  sheet.getRange(1, 1, rows, 2).setBorder(true, true, true, true, true, true, C.border, SpreadsheetApp.BorderStyle.SOLID);
+  sheet.setColumnWidth(1, 120); sheet.setColumnWidth(2, 150);
+  sheet.setFrozenRows(1);
   sheet.setTabColor(TAB_COLORS.daysOff);
 }
 
 // ====================== 🩺 Issues Log ======================
+// Rebuilt on every refresh: shows only the latest refresh's issues, plus the last 10 refreshes.
+// Always kept as the last tab.
+const HISTORY_SIZE = 10;
+
+function addHistory(status, summary) {
+  const props = PropertiesService.getDocumentProperties();
+  let hist = [];
+  try { hist = JSON.parse(props.getProperty('refreshHistory') || '[]'); } catch (e) { hist = []; }
+  const now = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'd MMM, h:mm a');
+  hist.unshift([now, status, summary]);
+  hist = hist.slice(0, HISTORY_SIZE);
+  props.setProperty('refreshHistory', JSON.stringify(hist));
+  return hist;
+}
+
 function logIssues(ss, issues) {
+  const LABEL = { OK: '✅ OK', INFO: 'ℹ️ Info', WARNING: '⚠️ Warning', ERROR: '❌ Error' };
+  const BG = { OK: C.issuesOk, INFO: C.issuesInfo, WARNING: C.issuesWarn, ERROR: C.issuesErr };
+
+  const errors = issues.filter(i => i.type === 'ERROR');
+  const warns = issues.filter(i => i.type === 'WARNING');
+  const okLine = issues.filter(i => i.type === 'OK').map(i => i.detail).join(' ');
+  const status = errors.length ? '❌ Failed' : warns.length ? `⚠️ ${warns.length} warning${warns.length > 1 ? 's' : ''}` : '✅ OK';
+  const hist = addHistory(status, errors.length ? errors[0].detail : (okLine || 'Refreshed.'));
+
   const sheet = ss.getSheetByName(SHEET_ISSUES) || ss.insertSheet(SHEET_ISSUES);
-  if (sheet.getLastRow() === 0) {
-    sheet.getRange(1, 1, 1, 3).setValues([['Timestamp', 'Type', 'Detail']])
-      .setBackground(C.issuesHeaderBg).setFontColor('#4A3B63').setFontWeight('bold').setFontFamily(FONT);
-    sheet.setColumnWidth(1, 130); sheet.setColumnWidth(2, 80); sheet.setColumnWidth(3, 500);
-    sheet.setFrozenRows(1); sheet.setTabColor(TAB_COLORS.issues);
+  resetSheet(sheet);
+  let row = 1;
+  sheet.getRange(row, 1, 1, 3).merge().setValue(`🩺  Last refresh: ${hist[0][0]}  ·  ${status}`)
+    .setBackground(C.titleBg).setFontColor(C.titleText).setFontWeight('bold').setFontSize(13).setHorizontalAlignment('center');
+  row += 2;
+
+  const current = issues.filter(i => i.type === 'WARNING' || i.type === 'ERROR'); // harmless INFO lines are not shown
+  sheet.getRange(row, 1).setValue('Issues found').setFontWeight('bold').setFontColor(C.legendText); row++;
+  if (current.length) {
+    sheet.getRange(row, 1, 1, 3).setValues([['Type', 'Detail', '']]).setBackground(C.issuesHeaderBg).setFontColor('#4A3B63').setFontWeight('bold');
+    sheet.getRange(row, 2, 1, 2).merge();
+    row++;
+    current.forEach(i => {
+      sheet.getRange(row, 1, 1, 2).setValues([[LABEL[i.type] || i.type, i.detail]]).setBackground(BG[i.type] || C.issuesInfo);
+      sheet.getRange(row, 2, 1, 2).merge().setBackground(BG[i.type] || C.issuesInfo).setWrap(true);
+      row++;
+    });
+  } else {
+    sheet.getRange(row, 1, 1, 3).merge().setValue('✅ Nothing to fix. ' + okLine).setBackground(C.issuesOk).setFontColor(C.safeText);
+    row++;
   }
-  const now = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'd MMM yyyy, h:mm a');
-  const rows = issues.length ? issues.map(i => [now, i.type, i.detail]) : [[now, 'OK', 'Refreshed with no issues.']];
-  const startRow = sheet.getLastRow() + 1;
-  sheet.getRange(startRow, 1, rows.length, 3).setValues(rows).setFontFamily(FONT).setWrap(true);
-  rows.forEach((r, i) => {
-    const bg = r[1] === 'OK' ? C.issuesOk : r[1] === 'WARNING' ? C.issuesWarn : r[1] === 'INFO' ? C.issuesInfo : C.issuesErr;
-    sheet.getRange(startRow + i, 1, 1, 3).setBackground(bg);
-  });
-  const dataRows = sheet.getLastRow() - 1;
-  if (dataRows > 200) sheet.deleteRows(2, dataRows - 200);
+  row++;
+
+  sheet.getRange(row, 1).setValue('Recent refreshes').setFontWeight('bold').setFontColor(C.legendText); row++;
+  sheet.getRange(row, 1, 1, 3).setValues([['When', 'Result', 'Summary']]).setBackground(C.issuesHeaderBg).setFontColor('#4A3B63').setFontWeight('bold');
+  row++;
+  sheet.getRange(row, 1, hist.length, 3).setValues(hist).setFontColor(C.legendText).setFontSize(9).setWrap(true);
+  hist.forEach((h, i) => sheet.getRange(row + i, 1, 1, 3).setBackground(i % 2 === 0 ? C.bandPink : C.bandLavender));
+
+  sheet.getRange(1, 1, row + hist.length, 3).setFontFamily(FONT).setVerticalAlignment('middle');
+  sheet.setColumnWidth(1, 120); sheet.setColumnWidth(2, 130); sheet.setColumnWidth(3, 460);
+  sheet.setTabColor(TAB_COLORS.issues);
+
+  // Keep it as the last tab, then go back to Today's Classes
+  ss.setActiveSheet(sheet); ss.moveActiveSheet(ss.getNumSheets());
+  const today = ss.getSheetByName(SHEET_TODAY);
+  if (today) ss.setActiveSheet(today);
 }
