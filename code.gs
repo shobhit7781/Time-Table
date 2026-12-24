@@ -783,6 +783,9 @@ function writeConflicts(ss, courses, plan, tz) {
     statusStyle.push([rem < 0 ? C.overText : rem === 0 ? C.warnText : C.safeText]);
   });
   if (rows.length) {
+    // Fixed number formats so old formats can never leak in (e.g. 2 showing as 200%)
+    const fmtRow = ['@', '0', '0', '0', '0', '@', '@', '0', '0', '@'];
+    sheet.getRange(budgetStart, 1, rows.length, W).setNumberFormats(rows.map(() => fmtRow));
     sheet.getRange(budgetStart, 1, rows.length, W).setValues(rows).setBackgrounds(bgs).setFontFamily(FONT).setHorizontalAlignment('center');
     sheet.getRange(budgetStart, 1, rows.length, 1).setFontWeight('bold').setHorizontalAlignment('left');
     sheet.getRange(budgetStart, STATUS_COL, rows.length, 1).setFontColors(statusStyle).setFontWeight('bold');
