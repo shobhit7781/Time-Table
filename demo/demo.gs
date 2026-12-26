@@ -68,10 +68,12 @@ const LAST_COL_TO_READ = 12;
 
 const SHEET_TODAY = "📌 Today's Classes";
 const SHEET_ATTENDANCE = '✏️ Mark Attendance';
-const SHEET_MY_COURSES = 'My Courses';
+const SHEET_MY_COURSES = '🗓️ My Courses';
 const SHEET_CONFLICTS = '⚠️ Conflicts';
 const SHEET_WEEKLY = '📊 Weekly Summary';
-const SHEET_DAYS_OFF = 'Personal Days Off';
+const SHEET_DAYS_OFF = '🌴 Personal Days Off';
+// Older tab names, renamed automatically so nothing typed there is lost
+const OLD_TAB_NAMES = { 'My Courses': SHEET_MY_COURSES, 'Personal Days Off': SHEET_DAYS_OFF };
 const SHEET_ISSUES = '🩺 Issues Log';
 
 const ATT_STATUS = { ATTENDED: 'Attended', SKIPPED: 'Skipped' };
@@ -145,6 +147,10 @@ function refreshTimetable() {
 }
 
 function doRefresh(ss) {
+  Object.keys(OLD_TAB_NAMES).forEach(oldName => {
+    const old = ss.getSheetByName(oldName);
+    if (old && !ss.getSheetByName(OLD_TAB_NAMES[oldName])) old.setName(OLD_TAB_NAMES[oldName]);
+  });
   const tz = Session.getScriptTimeZone();
   let issues = [];
 
@@ -604,6 +610,14 @@ function writeAttendanceTab(ss, sessions, tz, overrideMap, todayKey) {
       .requireValueInList([ATT_STATUS.ATTENDED, ATT_STATUS.SKIPPED], true).setAllowInvalid(true).build());
 
   sheet.getRange(headerRow, 1, n + 1, 4).setBorder(true, true, true, true, true, true, C.border, SpreadsheetApp.BorderStyle.SOLID);
+  // Colour the Status cell the moment a choice is made, without waiting for a refresh
+  const statusCells = sheet.getRange(first, 4, n, 1);
+  sheet.setConditionalFormatRules([
+    SpreadsheetApp.newConditionalFormatRule().whenTextEqualTo(ATT_STATUS.ATTENDED)
+      .setBackground(C.attendBg).setFontColor(C.attendText).setBold(true).setRanges([statusCells]).build(),
+    SpreadsheetApp.newConditionalFormatRule().whenTextEqualTo(ATT_STATUS.SKIPPED)
+      .setBackground(C.skipBg).setFontColor(C.skipText).setBold(true).setRanges([statusCells]).build()
+  ]);
   sheet.hideColumns(5, 4);
   sheet.setColumnWidth(1, 110); sheet.setColumnWidth(2, 170);
   sheet.setColumnWidth(3, 90); sheet.setColumnWidth(4, 110);
