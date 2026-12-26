@@ -5,7 +5,8 @@ const MASTER_TAB = 'Post-Bid TT Demo';
 const MY_COURSES = ['FIN A', 'MKT B', 'OPS', 'STRAT A', 'DATA', 'HRM', 'ECO B', 'LEAD'];
 const SKIP_BUDGET_PCT = 0.20;
 
-// Quiz/exam codes exactly as in the master sheet. Add once published, e.g.
+// Quizzes and end-terms like Q1-XYZ, Q2-XYZ, ET-XYZ are detected automatically for your courses.
+// Only add codes here if they use some other format. Example:
 //   'Q1-COURSE1': { course: 'COURSE1', type: 'quiz' },
 //   'ET-COURSE1': { course: 'COURSE1', type: 'exam' },
 const EXAM_COURSE_MAP = {
@@ -226,6 +227,11 @@ function readMasterSessions(cfg, tz, issues) {
         sessions.push(Object.assign(base, { course: info.course, sessionNum: 0, type: info.type, examCode }));
         return;
       }
+      const auto = autoExam(text, cfg.courses);
+      if (auto) {
+        sessions.push(Object.assign(base, { course: auto.course, sessionNum: 0, type: auto.type, examCode: auto.code }));
+        return;
+      }
       if (!m) return;
       const raw = m[1].trim();
       const course = cfg.courses.indexOf(raw) !== -1 ? raw : courseByNorm[normalizeCourseCode(raw)];
@@ -410,6 +416,20 @@ function computePlan(sessions, courses, skipPct, overrideMap, daysOff, todayKey)
 }
 
 // ====================== HELPERS ======================
+// Recognises quiz / exam cells automatically: Q1-MAM, Q2- PFSA, ET-LeOp, MT-DPS (any spacing or case).
+// The subject is matched to your course, so "PFSA" finds "PFSA A". Q = quiz, ET/MT = exam.
+// Cells for courses you are not taking are ignored. EXAM_COURSE_MAP still works for odd codes.
+function autoExam(text, courses) {
+  const m = String(text).trim().match(/^(Q\d+|ET|MT)\s*-\s*(.+?)(?:\s+\d+)?$/i);
+  if (!m) return null;
+  const subject = normalizeCourseCode(m[2]);
+  const course = courses.find(c => normalizeCourseCode(c) === subject) ||
+                 courses.find(c => normalizeCourseCode(c).startsWith(subject + ' '));
+  if (!course) return null;
+  const kind = m[1].toUpperCase();
+  return { course, type: kind.charAt(0) === 'Q' ? 'quiz' : 'exam', code: kind + '-' + m[2].trim() };
+}
+
 function normalizeCourseCode(s) { return String(s).trim().toUpperCase().replace(/[-_]+/g, ' ').replace(/\s+/g, ' '); }
 
 function findDataStartRow(sheet, lastRow) {
