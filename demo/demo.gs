@@ -4,6 +4,7 @@ const MASTER_TAB = 'Post-Bid TT Demo';
 
 const MY_COURSES = ['FIN A', 'MKT B', 'OPS', 'STRAT A', 'DATA', 'HRM', 'ECO B', 'LEAD'];
 const SKIP_BUDGET_PCT = 0.20;
+const STUDENT_NAME = ''; // shown in the greeting on Today's Classes, e.g. 'Riya'
 
 // Quizzes and end-terms like Q1-XYZ, Q2-XYZ, ET-XYZ are detected automatically for your courses.
 // Only add codes here if they use some other format. Example:
@@ -618,7 +619,10 @@ function writeTodayClasses(ss, sessions, tz, todayKey, plan) {
   const todaySessions = sessions.filter(s => s.dateKey === todayKey).slice().sort((a, b) => a.slotIndex - b.slotIndex);
   const todayDisplay = Utilities.formatDate(new Date(), tz, 'EEEE, d MMMM yyyy');
 
-  sheet.getRange(1, 1, 1, 4).merge().setValue(`📌  Today's Classes: ${todayDisplay}  📌`)
+  const hour = Number(Utilities.formatDate(new Date(), tz, 'H'));
+  const greet = hour < 12 ? ['Good morning', '🌷'] : hour < 17 ? ['Good afternoon', '☀️'] : ['Good evening', '🌙'];
+  const who = STUDENT_NAME ? ', ' + STUDENT_NAME : '';
+  sheet.getRange(1, 1, 1, 4).merge().setValue(`${greet[1]}  ${greet[0]}${who}  ·  ${Utilities.formatDate(new Date(), tz, 'EEE, d MMM')}`)
     .setBackground(C.titleBg).setFontColor(C.titleText).setFontWeight('bold').setFontSize(15)
     .setHorizontalAlignment('center').setFontFamily(FONT);
 
@@ -637,12 +641,25 @@ function writeTodayClasses(ss, sessions, tz, todayKey, plan) {
     .setFontSize(11).setHorizontalAlignment('center').setVerticalAlignment('middle').setFontFamily(FONT);
   sheet.setRowHeight(2, 30);
 
-  sheet.getRange(3, 1, 1, 4).merge().setValue(note)
+  // Countdown: next quiz/exam and end of term
+  const daysTo = k => Math.round((keyToDate(k) - keyToDate(todayKey)) / 86400000);
+  const inDays = n => n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`;
+  const nextExam = sessions.find(s => s.type !== 'class' && s.dateKey >= todayKey);
+  const lastKey = sessions[sessions.length - 1].dateKey;
+  const countdown = [];
+  if (nextExam) countdown.push(`${nextExam.type === 'exam' ? '📋' : '📝'} ${nextExam.examCode} ${inDays(daysTo(nextExam.dateKey))}`);
+  if (lastKey >= todayKey) countdown.push(`🎓 Term ends ${inDays(daysTo(lastKey))}`);
+  sheet.getRange(3, 1, 1, 4).merge().setValue(countdown.join('   ·   ') || '🎓 Term complete')
+    .setBackground(C.bandPink).setFontColor(C.totalText).setFontSize(10)
+    .setHorizontalAlignment('center').setVerticalAlignment('middle').setFontFamily(FONT);
+  sheet.setRowHeight(3, 26);
+
+  sheet.getRange(4, 1, 1, 4).merge().setValue(note)
     .setBackground(C.bandLavender).setFontColor(notes.length ? C.overText : C.safeText)
     .setFontStyle('italic').setFontSize(9).setHorizontalAlignment('center').setVerticalAlignment('middle').setFontFamily(FONT);
-  sheet.setRowHeight(3, 24);
+  sheet.setRowHeight(4, 24);
 
-  const headerRow = 4;
+  const headerRow = 5;
   if (!todaySessions.length) {
     sheet.getRange(headerRow, 1, 1, 4).merge().setValue('🌸  No classes today. Enjoy the day off!  🌸')
       .setBackground(C.attendBg).setFontColor(C.attendText).setFontWeight('bold').setFontSize(12)
@@ -664,7 +681,14 @@ function writeTodayClasses(ss, sessions, tz, todayKey, plan) {
       const courseLabel = s.type !== 'class' ? (s.examCode || s.course) : `${s.course} #${s.sessionNum}`;
       sheet.getRange(row, 1, 1, 4).setValues([[s.slotLabel, courseLabel, s.room, statusText]]).setBackground(bg).setFontFamily(FONT);
       sheet.getRange(row, 4).setFontColor(textColor).setFontWeight('bold');
-      if (s.type === 'class' && s.skipped) sheet.getRange(row, 2).setFontLine('line-through');
+      if (s.type === 'class') {
+        const label = '● ' + courseLabel;
+        let rest = SpreadsheetApp.newTextStyle().setForegroundColor(s.skipped ? C.skipText : C.attendText);
+        if (s.skipped) rest = rest.setStrikethrough(true);
+        sheet.getRange(row, 2).setRichTextValue(SpreadsheetApp.newRichTextValue().setText(label)
+          .setTextStyle(0, 1, SpreadsheetApp.newTextStyle().setForegroundColor(courseDot(s.course)).setFontSize(13).build())
+          .setTextStyle(2, label.length, rest.build()).build());
+      }
       row++;
     });
     sheet.getRange(headerRow, 1, row - headerRow, 4).setBorder(true, true, true, true, true, true, C.border, SpreadsheetApp.BorderStyle.SOLID);
@@ -762,7 +786,7 @@ function buildSlotCell(cellSessions, isLunch) {
     } else {
       const marker = multi ? (s.skipped ? '🚫 ' : '✓ ') : '';
       const col = s.skipped ? C.skipText : C.attendText;
-      parts.push({ text: `${marker}${s.course} #${s.sessionNum}`, skipped: s.skipped, color: col, bold: false });
+      parts.push({ text: `${marker}● ${s.course} #${s.sessionNum}`, skipped: s.skipped, color: col, bold: false, dotAt: marker.length, dot: courseDot(s.course) });
       parts.push({ text: `(${s.room})`, skipped: s.skipped, color: col, bold: false });
     }
   });
@@ -774,6 +798,7 @@ function buildSlotCell(cellSessions, isLunch) {
     if (p.skipped) style = style.setStrikethrough(true);
     if (p.bold) style = style.setBold(true);
     builder.setTextStyle(pos, pos + p.text.length, style.build());
+    if (p.dot) builder.setTextStyle(pos + p.dotAt, pos + p.dotAt + 1, SpreadsheetApp.newTextStyle().setForegroundColor(p.dot).setStrikethrough(false).build());
     pos += p.text.length + 1;
   });
   return { richText: builder.build(), background: bg };
@@ -849,6 +874,10 @@ function writeConflicts(ss, courses, plan, tz) {
 // ====================== 📊 Weekly Summary ======================
 // One row per week, one column per course: how many classes to attend. Current week highlighted.
 // A stacked column chart below shows the same thing visually.
+// Deeper shades of the same colours, used for the small course dots in Today's Classes and My Courses
+const COURSE_DOTS = ['#E0709A', '#9B7BCB', '#4FA97F', '#E08A45', '#4E8FD0', '#C99A1C', '#C45C92', '#6FA34A', '#A86BBE', '#E8735C'];
+function courseDot(course) { const i = MY_COURSES.indexOf(course); return i === -1 ? '#B9A4D1' : COURSE_DOTS[i % COURSE_DOTS.length]; }
+
 const COURSE_COLORS = ['#F4A6C1', '#C3A6E0', '#A8DCC3', '#F7C59F', '#9FC9F0', '#F3D27A', '#E8A0BF', '#B5D99C', '#D8B4E2', '#FFB4A2'];
 
 function writeWeeklySummary(ss, sessions, courses, plan, tz) {
